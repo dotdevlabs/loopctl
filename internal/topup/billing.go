@@ -18,8 +18,6 @@ import (
 const (
 	fundingEndpoint  = "/api/billing/funding_envelope"
 	stripeEndpoint   = "/api/billing/topups"
-	x402Endpoint     = "/api/billing/x402_payments"
-	l402Endpoint     = "/api/billing/l402_payments"
 	purchaseEndpoint = "/api/billing/pending_purchases/"
 	billingMedia     = "application/vnd.api+json"
 )
@@ -40,20 +38,6 @@ type fundingProduct struct {
 	Available bool   `json:"available"`
 	Rails     struct {
 		Human *fundingRoute `json:"human_link"`
-		X402  *struct {
-			Params    packageParams `json:"params"`
-			Scheme    string        `json:"scheme"`
-			Network   string        `json:"network"`
-			Version   int           `json:"x402Version"`
-			Amount    string        `json:"maxAmountRequired"`
-			Recipient string        `json:"payTo"`
-			Asset     string        `json:"asset"`
-		} `json:"x402"`
-		Lightning *struct {
-			Params   packageParams `json:"params"`
-			Invoice  string        `json:"invoice"`
-			Macaroon string        `json:"macaroon"`
-		} `json:"lightning"`
 	} `json:"payment_rails"`
 }
 
@@ -76,18 +60,9 @@ func (d fundingDocument) product(selection string) (apiclient.FundingInfo, error
 		if rail := p.Rails.Human; rail != nil {
 			product.Rails["human_link"] = apiclient.RailInfo{URL: rail.Href, Method: rail.Method, PackageID: rail.Params.PackageID}
 		}
-		if rail := p.Rails.X402; rail != nil {
-			product.Rails["x402"] = apiclient.RailInfo{PackageID: rail.Params.PackageID, Scheme: rail.Scheme, Network: rail.Network,
-				Version: rail.Version, Amount: rail.Amount, Recipient: rail.Recipient, Token: rail.Asset}
-		}
-		if rail := p.Rails.Lightning; rail != nil {
-			product.Rails["l402"] = apiclient.RailInfo{PackageID: rail.Params.PackageID, Invoice: rail.Invoice, Macaroon: rail.Macaroon}
-		}
 		var available []string
-		for _, name := range []string{"human_link", "x402", "l402"} {
-			if _, ok := product.Rails[name]; ok {
-				available = append(available, name)
-			}
+		if _, ok := product.Rails["human_link"]; ok {
+			available = append(available, "human_link")
 		}
 		return apiclient.FundingInfo{Products: []apiclient.Product{product}, Rails: available}, nil
 	}
@@ -140,7 +115,7 @@ func billingRequest[T any](ctx context.Context, method, path string, body []byte
 	return result, nil
 }
 
-func awaitPurchase(ctx context.Context, purchase purchaseDocument, checkout bool) (string, error) {
+func awaitPurchase(ctx context.Context, purchase purchaseDocument) (string, error) {
 	id := purchase.Data.ID
 	if id == "" {
 		return "", fmt.Errorf("billing response is missing the purchase ID")
@@ -156,10 +131,7 @@ func awaitPurchase(ctx context.Context, purchase purchaseDocument, checkout bool
 			}
 			return "", fmt.Errorf("purchase %s failed", id)
 		case "settled", "pending":
-			if !checkout && a.Status == "settled" {
-				return "", nil
-			}
-			if checkout && a.CheckoutURL != nil && *a.CheckoutURL != "" {
+			if a.CheckoutURL != nil && *a.CheckoutURL != "" {
 				return *a.CheckoutURL, nil
 			}
 		default:
@@ -176,16 +148,6 @@ func awaitPurchase(ctx context.Context, purchase purchaseDocument, checkout bool
 			return "", err
 		}
 	}
-}
-
-func submitPayment(ctx context.Context, endpoint, packageID string, headers http.Header) error {
-	query := url.Values{"package_id": {packageID}}
-	purchase, err := billingRequest[purchaseDocument](ctx, http.MethodPost, endpoint+"?"+query.Encode(), nil, headers, http.StatusAccepted)
-	if err != nil {
-		return err
-	}
-	_, err = awaitPurchase(ctx, purchase, false)
-	return err
 }
 
 func checkoutURL(ctx context.Context, rail apiclient.RailInfo) (string, error) {
@@ -216,7 +178,7 @@ func checkoutURL(ctx context.Context, rail apiclient.RailInfo) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return awaitPurchase(ctx, purchase, true)
+		return awaitPurchase(ctx, purchase)
 	default:
 		return "", fmt.Errorf("unsupported checkout method %q", rail.Method)
 	}

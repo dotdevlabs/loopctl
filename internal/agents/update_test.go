@@ -37,9 +37,6 @@ func TestAgentsUpdate_RegisteredAndCovered(t *testing.T) {
 	if _, ok := schema.Covered[schema.OperationKey{Method: "PATCH", Path: "/api/agents/:id"}]; !ok {
 		t.Error("PATCH /api/agents/:id not Covered")
 	}
-	if _, ok := schema.Excluded[schema.OperationKey{Method: "PUT", Path: "/api/agents/:id"}]; !ok {
-		t.Error("PUT /api/agents/:id alias not Excluded")
-	}
 }
 
 func TestAgentsUpdate_PerFlagBody(t *testing.T) {

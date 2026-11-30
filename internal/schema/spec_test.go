@@ -49,13 +49,8 @@ func TestCurrentContractResourceShapes(t *testing.T) {
 			}
 		})
 	}
-	types, err := SpecEnum("#/components/schemas/PlanningDraftResource/properties/type")
-	if err != nil || !reflect.DeepEqual(types, []string{"planning_drafts"}) {
-		t.Fatalf("draft types: %v, %v", types, err)
-	}
-	id, err := SpecSchema("#/components/schemas/PlanningDraftResource/properties/id", false)
-	if err != nil || !strings.Contains(id, `"minLength":1`) {
-		t.Fatalf("draft id: %s, %v", id, err)
+	if _, err := SpecSchema("#/components/schemas/PlanningDraftResource", false); err == nil {
+		t.Fatal("removed planning draft schema still present")
 	}
 	if _, err := SpecSchema("#/components/schemas/TopupCheckoutAttributes", false); err == nil {
 		t.Fatal("removed checkout schema still present")
