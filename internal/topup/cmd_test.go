@@ -253,3 +253,38 @@ func TestTopupCmdJSONOutput(t *testing.T) {
 		t.Errorf("expected topup URL in JSON output; got: %q", got)
 	}
 }
+
+// A funding envelope that still advertises removed crypto rails, with the old
+// wallet environment variables set, must be handled through hosted checkout
+// only and never contact a *_payments endpoint.
+func TestTopupCmdIgnoresRemovedCryptoRails(t *testing.T) {
+	t.Setenv("LOOPCTL_ARBITRUM_PRIVATE_KEY", strings.Repeat("0", 63)+"1")
+	t.Setenv("LOOPCTL_LN_HOST", "127.0.0.1:1")
+	t.Setenv("LOOPCTL_LN_MACAROON_HEX", "00")
+	const legacy = `{"meta":{"fundable_products":[{"id":"10h","kind":"topup","available":true,"payment_rails":{
+		"human_link":{"method":"GET","href":"https://checkout.stripe.com/topup"},
+		"x402":{"params":{"package_id":"10h"}},
+		"lightning":{"params":{"package_id":"10h"}}}}]}}`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "_payments") {
+			t.Errorf("unexpected payment request: %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = fmt.Fprint(w, legacy)
+	}))
+	defer ts.Close()
+
+	var out bytes.Buffer
+	cmd := NewCmd()
+	cmd.SetContext(makeCtx(t, ts.URL, "tok", false, &out))
+	cmd.SetOut(&out)
+	if err := cmd.Flags().Set("product", "10h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "https://checkout.stripe.com/topup" {
+		t.Errorf("output = %q", got)
+	}
+}

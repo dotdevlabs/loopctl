@@ -1317,10 +1317,10 @@ loopctl tasks recordings content <task-id> <recording-id> --dry-run
 
 ### topup
 
-Fund your LoopControl account. `loopctl topup` reads the billing API's HTTP 402 funding menu. It uses the first available package that matches the requested product kind or the exact package ID you supply. The command settles payment with a configured wallet or prints a hosted checkout URL.
+Fund your LoopControl account. `loopctl topup` reads the billing API's HTTP 402 funding menu. It uses the first available package that matches the requested product kind or the exact package ID you supply. The command creates the top-up with `POST /api/billing/topups` and prints the hosted checkout URL.
 
 ```bash
-# Print the checkout link for the default top-up package (no wallet configured)
+# Print the checkout link for the default top-up package
 loopctl topup
 
 # Choose a specific product
@@ -1338,53 +1338,6 @@ loopctl topup --json
 |------|---------|-------------|
 | `--product` | `topup` | Package ID or a product kind such as `trial`, `topup`, or `subscription` |
 
-#### Payment rails
-
-`loopctl topup` supports three payment rails, selected by what the 402 response advertises intersected with what the local wallet can satisfy:
-
-| Rail | Requires | Behavior |
-|------|----------|----------|
-| `x402` | `LOOPCTL_ARBITRUM_PRIVATE_KEY` | Signs and submits an exact USDC payment on Arbitrum (EIP-3009), then waits for settlement |
-| `l402` | `LOOPCTL_LN_HOST` + `LOOPCTL_LN_MACAROON_HEX` | Pays the Lightning invoice via the configured LND node, submits the payment proof, and waits for settlement |
-| `human_link` | _(none)_ | Prints the Stripe checkout URL for manual payment in a browser (default fallback) |
-
-Rails are tried in preference order: `x402` → `l402` → `human_link`. The first configured rail that the 402 response also advertises wins.
-
-#### Wallet configuration
-
-Wallet credentials are supplied via environment variables — never stored in the config file.
-
-**x402 (Arbitrum USDC):**
-
-| Variable | Description |
-|----------|-------------|
-| `LOOPCTL_ARBITRUM_PRIVATE_KEY` | 64-char hex secp256k1 private key (no `0x` prefix) |
-
-**L402 (Lightning via LND REST):**
-
-Loopctl submits the Lightning proof in `Authorization` and authenticates the payment submission with the active account token in `X-Api-Token`.
-
-| Variable | Description |
-|----------|-------------|
-| `LOOPCTL_LN_HOST` | LND REST base URL, e.g. `https://localhost:8080` |
-| `LOOPCTL_LN_MACAROON_HEX` | Hex-encoded admin or invoice macaroon |
-| `LOOPCTL_LN_TLS_SKIP_VERIFY` | Set to `"true"` to skip TLS verification (dev only) |
-
-**Example — auto-pay with Arbitrum USDC:**
-
-```bash
-export LOOPCTL_ARBITRUM_PRIVATE_KEY=<64-char-hex-key>
-loopctl topup   # settles automatically; no browser required
-```
-
-**Example — auto-pay with Lightning:**
-
-```bash
-export LOOPCTL_LN_HOST=https://localhost:8080
-export LOOPCTL_LN_MACAROON_HEX=<hex-macaroon>
-loopctl topup   # pays the Lightning invoice and waits for settlement
-```
-
 #### JSON output
 
 With `--json`, the command obtains a hosted checkout URL and returns a stable object:
@@ -1393,7 +1346,7 @@ With `--json`, the command obtains a hosted checkout URL and returns a stable ob
 {"product": "topup", "rail": "human_link", "url": "https://checkout.stripe.com/..."}
 ```
 
-**API:** `GET /api/billing/funding_envelope`, the selected `POST /api/billing/topups`, `POST /api/billing/x402_payments`, or `POST /api/billing/l402_payments`, and `GET /api/billing/pending_purchases/:id` for checkout or settlement.
+**API:** `GET /api/billing/funding_envelope`, `POST /api/billing/topups` to create the checkout, and `GET /api/billing/pending_purchases/:id` to follow it until the checkout URL is available.
 
 ---
 

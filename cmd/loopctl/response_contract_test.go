@@ -57,14 +57,6 @@ func TestCommandResponseContracts(t *testing.T) {
 			"/meta/fundable_products/0/id":   packageID,
 			"/meta/fundable_products/0/kind": "topup",
 			"/meta/fundable_products/0/payment_rails/human_link/params/package_id": packageID,
-			"/meta/fundable_products/0/payment_rails/x402/params/package_id":       packageID,
-			"/meta/fundable_products/0/payment_rails/x402/x402Version":             1,
-			"/meta/fundable_products/0/payment_rails/x402/scheme":                  "exact",
-			"/meta/fundable_products/0/payment_rails/x402/network":                 "arbitrum",
-			"/meta/fundable_products/0/payment_rails/x402/maxAmountRequired":       "1000000",
-			"/meta/fundable_products/0/payment_rails/x402/payTo":                   "0x" + strings.Repeat("1", 40),
-			"/meta/fundable_products/0/payment_rails/x402/asset":                   "0x" + strings.Repeat("2", 40),
-			"/meta/fundable_products/0/payment_rails/lightning/params/package_id":  packageID,
 		}}
 	}
 	purchase := func(path, rail string) responseStep {
@@ -121,10 +113,6 @@ func TestCommandResponseContracts(t *testing.T) {
 		oneResponse("usage", "GET", "/api/usage"),
 		{"topup", []responseStep{billing("10h"), purchase("/api/billing/topups", "stripe"),
 			poll("stripe", "https://checkout.example.test/session", "pending")}, "https://checkout.example.test/session"},
-		{"topup --product 10h", []responseStep{billing("10h"), purchase("/api/billing/x402_payments", "usdc"),
-			poll("usdc", nil, "settled")}, "Payment sent via x402"},
-		{"topup --product 50h", []responseStep{billing("50h"), purchase("/api/billing/l402_payments", "lightning"),
-			poll("lightning", nil, "settled")}, "Payment sent via L402"},
 		oneResponse("task-kinds list", "GET", "/api/task_kinds"),
 		oneResponse("task-kinds create --name custom", "POST", "/api/task_kinds"),
 		oneResponse("task-kinds update 1 --name custom", "PATCH", "/api/task_kinds/:id"),
@@ -322,13 +310,6 @@ func runResponseCase(t *testing.T, tc responseCase, endpoints []schema.EndpointA
 	}
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/channels/transactions" && tc.args == "topup --product 50h" {
-			if r.Method != "POST" || r.Header.Get("Grpc-Metadata-Macaroon") != "00" {
-				t.Errorf("unexpected wallet request %s %s", r.Method, r.URL)
-			}
-			_, _ = fmt.Fprintf(w, `{"payment_preimage":%q}`, strings.Repeat("a", 64))
-			return
-		}
 		i := int(requests.Add(1)) - 1
 		if i >= len(tc.steps) {
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
@@ -348,27 +329,6 @@ func runResponseCase(t *testing.T, tc responseCase, endpoints []schema.EndpointA
 		if strings.Contains(step.path, "/billing/pending_purchases/") && r.URL.Path != "/api/billing/pending_purchases/purchase-1" {
 			t.Errorf("poll did not use the purchase ID: %s", r.URL)
 		}
-		if strings.HasSuffix(step.path, "_payments") {
-			wantPackage := "10h"
-			if strings.Contains(step.path, "l402") {
-				wantPackage = "50h"
-				if r.Header.Get("X-Api-Token") != "fixture-token" {
-					t.Error("Lightning payment is missing the active account token in X-Api-Token")
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
-				if !strings.HasPrefix(r.Header.Get("Authorization"), "L402 ") {
-					t.Error("Lightning payment is missing the L402 proof in Authorization")
-					w.WriteHeader(http.StatusPaymentRequired)
-					return
-				}
-			} else if r.Header.Get("X-Payment") == "" {
-				t.Error("payment is missing x402 authorization")
-			}
-			if got := r.URL.Query().Get("package_id"); got != wantPackage {
-				t.Errorf("payment package_id = %q, want %q", got, wantPackage)
-			}
-		}
 		for _, violation := range schema.CheckRequest(r, endpoints) {
 			t.Error(violation)
 		}
@@ -387,16 +347,6 @@ func runResponseCase(t *testing.T, tc responseCase, endpoints []schema.EndpointA
 	t.Setenv("LOOPCTL_TOKEN", "fixture-token")
 	t.Setenv("LOOPCTL_CONTEXT", "")
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("LOOPCTL_ARBITRUM_PRIVATE_KEY", "")
-	t.Setenv("LOOPCTL_LN_HOST", "")
-	t.Setenv("LOOPCTL_LN_MACAROON_HEX", "")
-	switch tc.args {
-	case "topup --product 10h":
-		t.Setenv("LOOPCTL_ARBITRUM_PRIVATE_KEY", strings.Repeat("0", 63)+"1")
-	case "topup --product 50h":
-		t.Setenv("LOOPCTL_LN_HOST", server.URL)
-		t.Setenv("LOOPCTL_LN_MACAROON_HEX", "00")
-	}
 	var stdout, stderr bytes.Buffer
 	cmd := buildRoot()
 	cmd.SilenceUsage = true

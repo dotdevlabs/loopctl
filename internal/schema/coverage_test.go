@@ -83,3 +83,18 @@ func TestBidirectionalCoverage(t *testing.T) {
 		}
 	}
 }
+
+// TestNoPutOperations asserts that loopctl neither covers nor excludes PUT
+// operations: the contract has none and loopctl sends PATCH.
+func TestNoPutOperations(t *testing.T) {
+	for key := range schema.Covered {
+		if key.Method == "PUT" {
+			t.Errorf("Covered has PUT entry %s", key.Path)
+		}
+	}
+	for key := range schema.Excluded {
+		if key.Method == "PUT" {
+			t.Errorf("Excluded has PUT entry %s", key.Path)
+		}
+	}
+}

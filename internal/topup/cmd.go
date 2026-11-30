@@ -14,7 +14,6 @@ import (
 
 	"github.com/dotdevlabs/loopctl/internal/apiclient"
 	"github.com/dotdevlabs/loopctl/internal/flagmeta"
-	"github.com/dotdevlabs/loopctl/internal/wallet"
 )
 
 // Payer acts on FundingInfo to initiate or complete payment.
@@ -42,17 +41,22 @@ func humanCheckout(ctx context.Context, product string, info apiclient.FundingIn
 	return checkoutURL(ctx, rail)
 }
 
-// NewCmd returns the "topup" command with wallet-aware payer selection.
-func NewCmd() *cobra.Command {
-	wc := wallet.Load()
-	rails := []RailPayer{
-		NewX402Payer(x402Endpoint, wc.Arbitrum),
-		NewL402Payer(l402Endpoint, wc.Lightning),
+func findRail(info apiclient.FundingInfo, product, rail string) (apiclient.RailInfo, error) {
+	for _, p := range info.Products {
+		if p.Key == product {
+			ri, ok := p.Rails[rail]
+			if !ok {
+				return apiclient.RailInfo{}, fmt.Errorf("product %q does not support %s rail", product, rail)
+			}
+			return ri, nil
+		}
 	}
-	return newCmdWithPayer(SelectingPayer{
-		Rails:    rails,
-		Fallback: HumanLinkPayer{},
-	})
+	return apiclient.RailInfo{}, fmt.Errorf("product %q not found in funding info", product)
+}
+
+// NewCmd returns the "topup" command, which uses hosted checkout only.
+func NewCmd() *cobra.Command {
+	return newCmdWithPayer(HumanLinkPayer{})
 }
 
 // newCmdWithPayer is the testable constructor; accepts an injected payer.
@@ -61,7 +65,7 @@ func newCmdWithPayer(payer Payer) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "topup",
-		Short: "Get a payment link to fund your LoopControl account",
+		Short: "Get a hosted checkout link to fund your LoopControl account",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			flags := ctxutil.GlobalFlagsFrom(ctx)
