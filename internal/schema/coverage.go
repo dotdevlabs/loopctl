@@ -34,6 +34,8 @@ var Covered = map[OperationKey]OperationCoverage{
 	{Method: "GET", Path: "/api/credential_sets"}:                                 {Command: "credentials list"},
 	{Method: "GET", Path: "/api/credential_sets/:id"}:                             {Command: "credentials get"},
 	{Method: "PATCH", Path: "/api/agents/:id"}:                                    {Command: "agents update"},
+	{Method: "GET", Path: "/api/default_agent"}:                                   {Command: "agents default"},
+	{Method: "PATCH", Path: "/api/default_agent"}:                                 {Command: "agents set-default"},
 	{Method: "POST", Path: "/api/balance_credits"}:                                {Command: "account credit"},
 	{Method: "GET", Path: "/api/usage"}:                                           {Command: "usage", QueryParams: []string{"from", "to"}},
 	{Method: "GET", Path: "/api/tasks/:task_id/containers"}:                       {Command: "tasks containers", Paginated: true},

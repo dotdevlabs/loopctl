@@ -249,6 +249,32 @@ Output columns: `ID`, `NAME`, `SLUG`, `INSTALL_COMMAND`, `LAUNCH_COMMAND`. Suppo
 
 **API:** `PATCH /api/agents/:id`
 
+#### agents default
+
+Show the default agent of the current account.
+
+```bash
+loopctl agents default
+loopctl agents default --json
+```
+
+Output columns: `ID`, `NAME`, `LAUNCH_COMMAND`. With `--json` the agent resource is printed.
+
+**API:** `GET /api/default_agent`
+
+#### agents set-default
+
+Set the default agent of the current account to the agent with the given numeric id, and print the agent that is now the default. Only an account owner can do this: the API answers 403 to any other caller and 422 when the agent does not exist or belongs to another account. In both cases the message of the API is printed and the command exits with a failure status.
+
+```bash
+loopctl agents set-default <id>
+loopctl agents set-default <id> --dry-run
+```
+
+Output columns: `ID`, `NAME`, `LAUNCH_COMMAND`. Supports `--json` and `--dry-run` (prints the request and sends nothing).
+
+**API:** `PATCH /api/default_agent`
+
 ---
 
 ### account
