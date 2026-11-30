@@ -2,8 +2,10 @@
 package agents
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -42,6 +44,8 @@ func NewCmd() *cobra.Command {
 	cmd.AddCommand(listCmd())
 	cmd.AddCommand(getCmd())
 	cmd.AddCommand(updateCmd())
+	cmd.AddCommand(defaultCmd())
+	cmd.AddCommand(setDefaultCmd())
 	return cmd
 }
 
@@ -186,4 +190,70 @@ func updateCmd() *cobra.Command {
 	cmd.Flags().IntVar(&rateLimitRPM, "rate-limit-rpm", 0, "Rate limit in requests per minute")
 	cmd.Flags().IntVar(&rateLimitTPM, "rate-limit-tpm", 0, "Rate limit in tokens per minute")
 	return cmd
+}
+
+func defaultAgentCols() []output.Column {
+	return []output.Column{
+		{Header: "ID"},
+		{Header: "NAME"},
+		{Header: "LAUNCH_COMMAND"},
+	}
+}
+
+func defaultCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "default",
+		Short: "Show the default agent of the account",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			activeCtx := ctxutil.ActiveContextFrom(ctx)
+			r := ctxutil.RendererFrom(ctx)
+
+			res, err := apiclient.GetJSONAPISingle[AgentAttrs](ctx, activeCtx, "/api/default_agent")
+			if err != nil {
+				return err
+			}
+			rows := [][]string{{res.ID, res.Attributes.Name, res.Attributes.LaunchCommand}}
+			return r.Render(defaultAgentCols(), rows, res)
+		},
+	}
+}
+
+func setDefaultCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "set-default <id>",
+		Short: "Set the default agent of the account (account owners only)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+
+			agentID, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return clierror.New(clierror.CodeUsage, "agent id must be an integer",
+					"pass the numeric id of an agent, as shown by `loopctl agents list`")
+			}
+			body := map[string]any{"default_agent": map[string]any{"agent_id": agentID}}
+
+			const path = "/api/default_agent"
+			if ctxutil.GlobalFlagsFrom(ctx).DryRun {
+				b, mErr := json.Marshal(body)
+				if mErr != nil {
+					return mErr
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would PATCH %s %s\n", path, b)
+				return nil
+			}
+
+			activeCtx := ctxutil.ActiveContextFrom(ctx)
+			r := ctxutil.RendererFrom(ctx)
+
+			res, err := apiclient.PatchJSONBodyJSONAPIResponse[AgentAttrs](ctx, activeCtx, path, body)
+			if err != nil {
+				return err
+			}
+			rows := [][]string{{res.ID, res.Attributes.Name, res.Attributes.LaunchCommand}}
+			return r.Render(defaultAgentCols(), rows, res)
+		},
+	}
 }

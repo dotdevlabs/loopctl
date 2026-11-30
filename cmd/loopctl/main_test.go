@@ -140,6 +140,15 @@ func TestAIJSON(t *testing.T) {
 	if findCommand(tasksRef.Subcommands, "approve") == nil {
 		t.Error("tasks approve missing from JSON reference")
 	}
+	agentsRef := findCommand(ref.Commands, "agents")
+	if agentsRef == nil {
+		t.Fatal("agents command missing")
+	}
+	for _, name := range []string{"default", "set-default"} {
+		if findCommand(agentsRef.Subcommands, name) == nil {
+			t.Errorf("agents %s missing from JSON reference", name)
+		}
+	}
 	comments := findCommand(tasksRef.Subcommands, "comments")
 	if comments == nil {
 		t.Fatal("tasks comments missing")
@@ -193,6 +202,13 @@ func TestAIMarkdown(t *testing.T) {
 	tasksSection, _, _ = strings.Cut(tasksSection, "\n## ")
 	if !strings.Contains(tasksSection, "### approve <id>\n\nApprove the current human gate of a task") {
 		t.Error("tasks approve missing from Markdown reference")
+	}
+	_, agentsSection, _ := strings.Cut(got, "\n## agents\n")
+	agentsSection, _, _ = strings.Cut(agentsSection, "\n## ")
+	for _, want := range []string{"### default\n", "### set-default <id>\n"} {
+		if !strings.Contains(agentsSection, want) {
+			t.Errorf("agents section missing %q in Markdown reference", want)
+		}
 	}
 	if !strings.Contains(got, "| yes |") {
 		t.Errorf("markdown missing a required-flag row; got:\n%s", got)

@@ -103,6 +103,14 @@ func TestCommandResponseContracts(t *testing.T) {
 		oneResponse("agents list", "GET", "/api/agents"),
 		oneResponse("agents get 1", "GET", "/api/agents/:id"),
 		oneResponse("agents update 1 --name agent", "PATCH", "/api/agents/:id"),
+		oneResponse("agents default", "GET", "/api/default_agent"),
+		oneResponse("agents set-default 1", "PATCH", "/api/default_agent"),
+		{"agents set-default 2", []responseStep{{method: "PATCH", path: "/api/default_agent", status: 403, overrides: map[string]any{
+			"/errors/0/detail": "Only an account owner can change the default agent.",
+		}}}, "Only an account owner can change the default agent."},
+		{"agents set-default 3", []responseStep{{method: "PATCH", path: "/api/default_agent", status: 422, overrides: map[string]any{
+			"/errors/0/detail": "Agent does not exist in this account.",
+		}}}, "Agent does not exist in this account."},
 		{"credentials list", []responseStep{responseWith("GET", "/api/credential_sets", map[string]any{
 			"/data/0/relationships/tasks/data/0/id": "blocked-list-task",
 		})}, "blocked-list-task"},

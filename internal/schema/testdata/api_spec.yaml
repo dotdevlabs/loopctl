@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 1.6.0
+  version: 1.7.0
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
@@ -2274,7 +2274,7 @@ components:
         cause:
           type: string
           nullable: true
-          description: For a clean agent exit, the last comment from that session or the localized no-explanation text.
+          description: For a clean agent exit, the last comment from that session or the localized no-explanation text. For any other block, the sanitized startup error recorded for the task, or null when none is recorded.
     TaskListAttributes:
       type: object
       properties:
@@ -21734,6 +21734,218 @@ paths:
             query: {}
             authentication: browserSession
         input_constraints: []
+  "/api/default_agent":
+    get:
+      operationId: get-api-default-agent
+      summary: Returns the agent the account uses as its default. An account that has not chosen one uses its loopcontrol-agent record, or its oldest agent.
+      responses:
+        '200':
+          description: The default agent of the account
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                    - type
+                    - id
+                    - attributes
+                    - links
+                    properties:
+                      type:
+                        type: string
+                        enum:
+                        - agents
+                      id:
+                        type: string
+                      attributes:
+                        "$ref": "#/components/schemas/AgentAttributes"
+                      links:
+                        type: object
+                        required:
+                        - self
+                        properties:
+                          self:
+                            type: string
+                            nullable: true
+                        additionalProperties: false
+                    additionalProperties: false
+                additionalProperties: false
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+    patch:
+      operationId: patch-api-default-agent
+      summary: Sets the default agent of the account. Only account owners may do this. The agent record itself is not changed, and containers that already run keep their agent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - default_agent
+              properties:
+                default_agent:
+                  type: object
+                  required:
+                  - agent_id
+                  properties:
+                    agent_id:
+                      type: integer
+                  additionalProperties: true
+                  x-loopcontrol-open-reason: ignored_inputs
+                  x-loopcontrol-input-policy: Unknown keys are discarded by Rails
+                    strong parameters; consumed keys remain checked independently.
+              additionalProperties: true
+              x-loopcontrol-open-reason: ignored_inputs
+              x-loopcontrol-input-policy: Unknown top-level input keys are tolerated
+                and discarded. Listed properties define the consumed input vocabulary,
+                enforced independently by source and runtime observation.
+      responses:
+        '200':
+          description: The agent that is now the default
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                    - type
+                    - id
+                    - attributes
+                    - links
+                    properties:
+                      type:
+                        type: string
+                        enum:
+                        - agents
+                      id:
+                        type: string
+                      attributes:
+                        "$ref": "#/components/schemas/AgentAttributes"
+                      links:
+                        type: object
+                        required:
+                        - self
+                        properties:
+                          self:
+                            type: string
+                            nullable: true
+                        additionalProperties: false
+                    additionalProperties: false
+                additionalProperties: false
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '403':
+          description: The caller is not an account owner, or authenticates as an agent
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+        '422':
+          description: The agent does not exist or belongs to another account
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            body:
+              default_agent:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_422:
+            status: 422
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            body:
+              default_agent:
+                agent_id: 0
+          missing_default_agent_json:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            omit_body_field: default_agent
+            request_media_type: application/json
+            body:
+              default_agent:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            body:
+              default_agent:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          forbidden:
+            status: 403
+            setup:
+            - authenticated
+            - non_owner
+            media_type: application/vnd.api+json
+            body:
+              default_agent:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          missing_nested_default_agent_agent_id:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            body:
+              default_agent:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+            omit_body_field:
+            - default_agent
+            - agent_id
+            request_media_type: application/json
+            response_media_type: application/vnd.api+json
+        input_constraints:
+        - field: ''
+          operation: expect
+          arguments:
+          - 'default_agent: [ :agent_id ]'
   "/api/account_pipeline_defaults/{kind}":
     patch:
       operationId: patch-api-account-pipeline-default
