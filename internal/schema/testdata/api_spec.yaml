@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 4.0.0
+  version: 0.2.21
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
