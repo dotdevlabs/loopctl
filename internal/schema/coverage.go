@@ -109,7 +109,7 @@ var Excluded = map[OperationKey]string{
 	{Method: "POST", Path: "/api/github/repositories"}:                      "used by web UI repo creation flow; not loopctl-facing",
 	{Method: "GET", Path: "/api/github/repositories/:owner/:repo/branches"}: "used by web UI branch picker; not loopctl-facing",
 	{Method: "GET", Path: "/api/billing/topup_packages"}:                    "not yet implemented in loopctl",
-	// New in API v1.1.0 — agent-session and machine-event infrastructure.
+	// New in API v0.2.0 — agent-session and machine-event infrastructure.
 	{Method: "PATCH", Path: "/api/credential_device_authorizations/:id"}:    "device-auth pod internal; not an account API token endpoint",
 	{Method: "GET", Path: "/api/events"}:                                    "machine-event replay; not yet implemented in loopctl",
 	{Method: "GET", Path: "/api/tasks/:task_id/events"}:                     "task machine-event replay; not yet implemented in loopctl",
@@ -117,6 +117,6 @@ var Excluded = map[OperationKey]string{
 	{Method: "PATCH", Path: "/api/agent_sessions/:id"}:                      "container-internal: agent session lifecycle management",
 	{Method: "PATCH", Path: "/api/agent_sessions/:agent_session_id/stream"}: "container-internal: agent session transcript stream",
 	{Method: "GET", Path: "/api/me"}:                                        "token identity lookup; not yet implemented in loopctl",
-	// New in API v1.2.0 — credential capacity and container capacity snapshots.
+	// New in API v0.2.0 — credential capacity and container capacity snapshots.
 	{Method: "POST", Path: "/api/containers/:container_id/provider_capacity_snapshots"}: "container-internal: agent container records provider capacity observations",
 }
