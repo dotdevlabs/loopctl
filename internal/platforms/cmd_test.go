@@ -118,7 +118,7 @@ func TestPlatformsListError(t *testing.T) {
 func TestPlatformsList_RicherFields(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":[{"type":"platforms","id":"pf1","attributes":{"name":"rails","display_name":"Ruby on Rails","container_image":"ruby:3.3","needs_database":true,"port":3000,"built_in":true}}]}`)
+		_, _ = fmt.Fprint(w, `{"data":[{"type":"platforms","id":"pf1","attributes":{"name":"rails","display_name":"Ruby on Rails","container_image":"ruby:3.3","port":3000,"built_in":true}}]}`)
 	}))
 	defer ts.Close()
 
@@ -138,6 +138,9 @@ func TestPlatformsList_RicherFields(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "NEEDS_DATABASE") {
+		t.Errorf("output must not have a NEEDS_DATABASE column:\n%s", got)
+	}
 }
 
 func TestPlatformsGet(t *testing.T) {
@@ -146,7 +149,7 @@ func TestPlatformsGet(t *testing.T) {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"platforms","id":"pf2","attributes":{"name":"django","display_name":"Django","container_image":"python:3.12","needs_database":false,"port":null,"built_in":false,"environment_variables":[],"required_secrets":[]}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"type":"platforms","id":"pf2","attributes":{"name":"django","display_name":"Django","container_image":"python:3.12","port":null,"built_in":false,"environment_variables":[],"required_secrets":[]}}}`)
 	}))
 	defer ts.Close()
 
@@ -167,12 +170,15 @@ func TestPlatformsGet(t *testing.T) {
 	if !strings.Contains(got, "python:3.12") {
 		t.Errorf("output missing container_image:\n%s", got)
 	}
+	if strings.Contains(got, "NEEDS_DATABASE") {
+		t.Errorf("output must not have a NEEDS_DATABASE column:\n%s", got)
+	}
 }
 
 func TestPlatformsGetJSON(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"platforms","id":"pf1","attributes":{"name":"rails","display_name":"Ruby on Rails","container_image":"ruby:3.3","needs_database":true,"port":3000,"built_in":true,"environment_variables":[{"name":"RAILS_ENV","value":"production"}],"required_secrets":[]}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"type":"platforms","id":"pf1","attributes":{"name":"rails","display_name":"Ruby on Rails","container_image":"ruby:3.3","port":3000,"built_in":true,"environment_variables":[{"name":"RAILS_ENV","value":"production"}],"required_secrets":[]}}}`)
 	}))
 	defer ts.Close()
 

@@ -106,10 +106,6 @@
                 "type": "string"
               },
               {
-                "name": "needs_database",
-                "type": "boolean"
-              },
-              {
                 "name": "port",
                 "type": "integer"
               },

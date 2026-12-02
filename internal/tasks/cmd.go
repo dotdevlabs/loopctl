@@ -44,6 +44,7 @@ type TaskAttrs struct {
 	MergeCommitSHA              string       `json:"merge_commit_sha"`
 	CIStatus                    string       `json:"ci_status"`
 	CIStatusURL                 string       `json:"ci_status_url"`
+	CIFailedCheck               *string      `json:"ci_failed_check"`
 	BlockedReason               string       `json:"blocked_reason"`
 	CompletedAt                 string       `json:"completed_at"`
 	PickedUpAt                  string       `json:"picked_up_at"`
@@ -155,11 +156,19 @@ func listCmd() *cobra.Command {
 	return cmd
 }
 
+// ciFailedCheckStr renders the failing check run name, blank when null.
+func ciFailedCheckStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 func getCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
 		Short: "Get a task by ID, including stage_version",
-		Long:  "Get a task by ID. Output includes stage_version (integer, the task stage-change version carried by webhook messages), billable_compute_minutes (integer, cumulative billable compute minutes), billable_compute_minutes_final (boolean, true when the task is terminal and billing is closed), and compute_cost (object with amount_cents, currency, and final fields).",
+		Long:  "Get a task by ID. Output includes stage_version (integer, the task stage-change version carried by webhook messages), billable_compute_minutes (integer, cumulative billable compute minutes), billable_compute_minutes_final (boolean, true when the task is terminal and billing is closed), and compute_cost (object with amount_cents, currency, and final fields). ci_failed_check (string or null) is the name of the failing check run while ci_status is failure; the CI_FAILED_CHECK column is blank when it is null.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -181,6 +190,7 @@ func getCmd() *cobra.Command {
 				{Header: "STAGE_VERSION"},
 				{Header: "STATUS"},
 				{Header: "BLOCKED_REASON"},
+				{Header: "CI_FAILED_CHECK"},
 				{Header: "DEPENDENCIES_MET"},
 				{Header: "BILLABLE_MINS"},
 				{Header: "MINS_FINAL"},
@@ -195,6 +205,7 @@ func getCmd() *cobra.Command {
 				fmt.Sprint(t.StageVersion),
 				t.Status,
 				t.BlockedReason,
+				ciFailedCheckStr(t.CIFailedCheck),
 				fmt.Sprintf("%v", t.DependenciesMet),
 				fmt.Sprintf("%d", t.BillableComputeMinutes),
 				fmt.Sprintf("%v", t.BillableComputeMinutesFinal),

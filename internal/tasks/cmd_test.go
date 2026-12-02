@@ -2201,3 +2201,44 @@ func TestTasksList_ComputeCost(t *testing.T) {
 		}
 	})
 }
+
+func runTasksGetCIFailedCheck(t *testing.T, attrs string, jsonMode bool) string {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		_, _ = fmt.Fprint(w, `{"data":{"type":"tasks","id":"t30","attributes":{"kind":"feature","title":"CI Task","stage":"implementing","status":"open","ci_status":"failure",`+attrs+`}}}`)
+	}))
+	defer ts.Close()
+
+	var out bytes.Buffer
+	ctx := makeCtx(t, ts.URL, "tok", jsonMode, &out)
+	cmd := getCmd()
+	cmd.SetContext(ctx)
+	cmd.SetOut(&out)
+	if err := cmd.RunE(cmd, []string{"t30"}); err != nil {
+		t.Fatalf("get failed: %v", err)
+	}
+	return out.String()
+}
+
+func TestTasksGet_CIFailedCheck_Set(t *testing.T) {
+	got := runTasksGetCIFailedCheck(t, `"ci_failed_check":"build-and-test"`, false)
+	if !strings.Contains(got, "CI_FAILED_CHECK") || !strings.Contains(got, "build-and-test") {
+		t.Errorf("table missing failed check:\n%s", got)
+	}
+	gotJSON := runTasksGetCIFailedCheck(t, `"ci_failed_check":"build-and-test"`, true)
+	if !strings.Contains(gotJSON, `"ci_failed_check": "build-and-test"`) && !strings.Contains(gotJSON, `"ci_failed_check":"build-and-test"`) {
+		t.Errorf("JSON missing failed check value:\n%s", gotJSON)
+	}
+}
+
+func TestTasksGet_CIFailedCheck_Null(t *testing.T) {
+	got := runTasksGetCIFailedCheck(t, `"ci_failed_check":null`, false)
+	if strings.Contains(got, "build-and-test") || strings.Contains(got, "null") {
+		t.Errorf("table must show no failed check:\n%s", got)
+	}
+	gotJSON := runTasksGetCIFailedCheck(t, `"ci_failed_check":null`, true)
+	if !strings.Contains(gotJSON, `"ci_failed_check": null`) && !strings.Contains(gotJSON, `"ci_failed_check":null`) {
+		t.Errorf("JSON must carry null:\n%s", gotJSON)
+	}
+}
