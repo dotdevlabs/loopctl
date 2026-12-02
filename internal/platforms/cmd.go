@@ -31,7 +31,6 @@ type PlatformAttrs struct {
 	Name                 string                   `json:"name"`
 	DisplayName          string                   `json:"display_name"`
 	ContainerImage       string                   `json:"container_image"`
-	NeedsDatabase        *bool                    `json:"needs_database"`
 	Port                 *int                     `json:"port"`
 	BuiltIn              bool                     `json:"built_in"`
 	EnvironmentVariables []PlatformEnvVar         `json:"environment_variables"`
@@ -55,22 +54,17 @@ func platformCols() []output.Column {
 		{Header: "NAME"},
 		{Header: "DISPLAY_NAME"},
 		{Header: "CONTAINER_IMAGE"},
-		{Header: "NEEDS_DATABASE"},
 		{Header: "PORT"},
 		{Header: "BUILT_IN"},
 	}
 }
 
 func platformRowVals(id string, a PlatformAttrs) []string {
-	needsDB := ""
-	if a.NeedsDatabase != nil {
-		needsDB = strconv.FormatBool(*a.NeedsDatabase)
-	}
 	port := ""
 	if a.Port != nil {
 		port = strconv.Itoa(*a.Port)
 	}
-	return []string{id, a.Name, a.DisplayName, a.ContainerImage, needsDB, port, strconv.FormatBool(a.BuiltIn)}
+	return []string{id, a.Name, a.DisplayName, a.ContainerImage, port, strconv.FormatBool(a.BuiltIn)}
 }
 
 func listCmd() *cobra.Command {

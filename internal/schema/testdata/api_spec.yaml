@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 0.2.21
+  version: 0.2.23
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
@@ -425,7 +425,7 @@ components:
         reason:
           type: string
           enum: [invalid_completion, pending_comments, human_gate, unmet_requirements,
-            guard_rejection, invalid_transition, obsolete_invocation]
+            guard_rejection, ci_failure_unresolved, invalid_transition, obsolete_invocation]
         message:
           type: string
           description: Server-authored explanation without submitted text or Git diagnostics.
@@ -1206,9 +1206,6 @@ components:
           type: string
         container_image:
           type: string
-        needs_database:
-          type: boolean
-          nullable: true
         port:
           type: integer
           nullable: true
@@ -1227,7 +1224,6 @@ components:
       - name
       - display_name
       - container_image
-      - needs_database
       - port
       - built_in
       - environment_variables
@@ -2320,6 +2316,10 @@ components:
         ci_status_url:
           type: string
           nullable: true
+        ci_failed_check:
+          type: string
+          nullable: true
+          description: Name of the failing check run when ci_status is failure; null otherwise.
         blocked_reason:
           type: string
           nullable: true
@@ -2392,6 +2392,7 @@ components:
       - merge_commit_sha
       - ci_status
       - ci_status_url
+      - ci_failed_check
       - blocked_reason
       - blocked_reason_details
       - completed_at
@@ -2538,6 +2539,10 @@ components:
         ci_status_url:
           type: string
           nullable: true
+        ci_failed_check:
+          type: string
+          nullable: true
+          description: Name of the failing check run when ci_status is failure; null otherwise.
         blocked_reason:
           type: string
           nullable: true
@@ -2601,6 +2606,7 @@ components:
       - merge_commit_sha
       - ci_status
       - ci_status_url
+      - ci_failed_check
       - blocked_reason
       - blocked_reason_details
       - completed_at

@@ -559,9 +559,9 @@ loopctl platforms list
 loopctl platforms list --json
 ```
 
-Output columns: `ID`, `NAME`, `DISPLAY_NAME`, `CONTAINER_IMAGE`, `NEEDS_DATABASE`, `PORT`, `BUILT_IN`.
+Output columns: `ID`, `NAME`, `DISPLAY_NAME`, `CONTAINER_IMAGE`, `PORT`, `BUILT_IN`.
 
-`NEEDS_DATABASE` and `PORT` are blank when the platform does not specify them. Use `--json` to retrieve the full resource including non-secret environment variables and required secret descriptors (env var name, secret name, key, optional flag) — never secret values.
+`PORT` is blank when the platform does not specify one. Use `--json` to retrieve the full resource including non-secret environment variables and required secret descriptors (env var name, secret name, key, optional flag) — never secret values.
 
 **API:** `GET /api/platforms`
 
@@ -574,7 +574,7 @@ loopctl platforms get <id>
 loopctl platforms get <id> --json
 ```
 
-Output columns: `ID`, `NAME`, `DISPLAY_NAME`, `CONTAINER_IMAGE`, `NEEDS_DATABASE`, `PORT`, `BUILT_IN`.
+Output columns: `ID`, `NAME`, `DISPLAY_NAME`, `CONTAINER_IMAGE`, `PORT`, `BUILT_IN`.
 
 Use `--json` to retrieve the full resource including non-secret environment variables and required secret descriptors — never secret values.
 
@@ -931,7 +931,9 @@ loopctl tasks list --project-id <project-id> --json
 
 #### tasks get
 
-Get a task by ID. Output columns: `ID`, `KIND`, `TITLE`, `STAGE`, `STATUS`, `BLOCKED_REASON`, `DEPENDENCIES_MET`, `BILLABLE_MINS`, `MINS_FINAL`, `COMPUTE_COST`, `COST_FINAL`.
+Get a task by ID. Output columns: `ID`, `KIND`, `TITLE`, `STAGE`, `STATUS`, `BLOCKED_REASON`, `CI_FAILED_CHECK`, `DEPENDENCIES_MET`, `BILLABLE_MINS`, `MINS_FINAL`, `COMPUTE_COST`, `COST_FINAL`.
+
+`CI_FAILED_CHECK` is the name of the failing check run while the task's CI status is `failure`; it is blank when the task has none. `--json` carries `ci_failed_check` as the API returns it (a string or `null`).
 
 `BILLABLE_MINS` is the cumulative billable compute minutes accrued by the task (integer; 0 while no billable time has accrued). `MINS_FINAL` is `true` once the task is in a terminal state and all billing periods are closed.
 
