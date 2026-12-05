@@ -17,6 +17,7 @@ import (
 
 	"github.com/dotdevlabs/loopctl/internal/apiclient"
 	"github.com/dotdevlabs/loopctl/internal/flagmeta"
+	"github.com/dotdevlabs/loopctl/internal/stageagents"
 )
 
 var agentSizeIDPattern = regexp.MustCompile(`^[0-9]{1,19}$`)
@@ -24,8 +25,40 @@ var agentSizeIDPattern = regexp.MustCompile(`^[0-9]{1,19}$`)
 func projectResource(res apiclient.SingleResult[ProjectAttrs]) apiclient.CollectionResource[ProjectAttrs] {
 	return apiclient.CollectionResource[ProjectAttrs]{
 		Resource:      res.Resource,
-		Relationships: res.SelectRelationships("agent_size", "platform"),
+		Relationships: res.SelectRelationships("agent_size", "platform", "default_agent", "fallback_agent"),
 	}
+}
+
+// projectAgents returns the ids of the default and the fallback agent ("" when none).
+func projectAgents(resource interface{ DecodeRelationship(string, any) error }) (defaultAgent, fallbackAgent string, err error) {
+	if defaultAgent, err = relationshipID(resource, "default_agent"); err != nil {
+		return "", "", err
+	}
+	fallbackAgent, err = relationshipID(resource, "fallback_agent")
+	return defaultAgent, fallbackAgent, err
+}
+
+func projectCols() []output.Column {
+	return []output.Column{
+		{Header: "ID"},
+		{Header: "NAME"},
+		{Header: "PLATFORM"},
+		{Header: "REPO"},
+		{Header: "DEFAULT_AGENT"},
+		{Header: "FALLBACK_AGENT"},
+	}
+}
+
+func projectRow(id string, attrs ProjectAttrs, resource interface{ DecodeRelationship(string, any) error }) ([]string, error) {
+	platform, err := projectPlatform(resource)
+	if err != nil {
+		return nil, err
+	}
+	def, fb, err := projectAgents(resource)
+	if err != nil {
+		return nil, err
+	}
+	return []string{id, attrs.Name, platform, attrs.GitRepoURL, def, fb}, nil
 }
 
 func projectPlatform(resource interface{ DecodeRelationship(string, any) error }) (string, error) {
@@ -57,7 +90,50 @@ func NewCmd() *cobra.Command {
 	cmd.AddCommand(getCmd())
 	cmd.AddCommand(createCmd())
 	cmd.AddCommand(updateCmd())
+	cmd.AddCommand(stageagents.NewProjectCmd())
+	cmd.AddCommand(resolvedAgentsCmd())
 	return cmd
+}
+
+// ResolvedAgentAttrs holds the attributes of a resolved agent.
+type ResolvedAgentAttrs struct {
+	Stage string `json:"stage"`
+	Level string `json:"level"`
+}
+
+func resolvedAgentsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "resolved-agents <project-id>",
+		Short: "Show the agent each stage of a project resolves to, and the level that gives it (project, account or fallback)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			path := "/api/projects/" + url.PathEscape(args[0]) + "/resolved_agents"
+			col, err := apiclient.GetJSONAPIUnpaginatedCollection[ResolvedAgentAttrs](ctx, ctxutil.ActiveContextFrom(ctx), path, "agent", "project")
+			if err != nil {
+				return err
+			}
+			cols := []output.Column{{Header: "STAGE"}, {Header: "AGENT_ID"}, {Header: "LEVEL"}}
+			rows := make([][]string, len(col.Data))
+			for i, a := range col.Data {
+				id, rErr := relationshipID(a, "agent")
+				if rErr != nil {
+					return rErr
+				}
+				rows[i] = []string{a.Attributes.Stage, id, a.Attributes.Level}
+			}
+			return ctxutil.RendererFrom(ctx).Render(cols, rows, col)
+		},
+	}
+}
+
+// relationshipID returns the id of a nullable to-one relationship ("" when null).
+func relationshipID(resource interface{ DecodeRelationship(string, any) error }, name string) (string, error) {
+	var rel struct {
+		Data apiclient.ResourceIdentifier `json:"data"`
+	}
+	err := resource.DecodeRelationship(name, &rel)
+	return rel.Data.ID, err
 }
 
 func listCmd() *cobra.Command {
@@ -69,26 +145,20 @@ func listCmd() *cobra.Command {
 			activeCtx := ctxutil.ActiveContextFrom(ctx)
 			r := ctxutil.RendererFrom(ctx)
 
-			col, err := apiclient.GetJSONAPICollectionAllPages[ProjectAttrs](ctx, activeCtx, "/api/projects", "agent_size", "platform")
+			col, err := apiclient.GetJSONAPICollectionAllPages[ProjectAttrs](ctx, activeCtx, "/api/projects", "agent_size", "platform", "default_agent", "fallback_agent")
 			if err != nil {
 				return err
 			}
 
-			cols := []output.Column{
-				{Header: "ID"},
-				{Header: "NAME"},
-				{Header: "PLATFORM"},
-				{Header: "REPO"},
-			}
 			rows := make([][]string, len(col.Data))
 			for i, p := range col.Data {
-				platform, err := projectPlatform(p)
+				row, err := projectRow(p.ID, p.Attributes, p)
 				if err != nil {
 					return err
 				}
-				rows[i] = []string{p.ID, p.Attributes.Name, platform, p.Attributes.GitRepoURL}
+				rows[i] = row
 			}
-			return r.Render(cols, rows, col)
+			return r.Render(projectCols(), rows, col)
 		},
 	}
 }
@@ -109,23 +179,16 @@ func getCmd() *cobra.Command {
 				return err
 			}
 
-			cols := []output.Column{
-				{Header: "ID"},
-				{Header: "NAME"},
-				{Header: "PLATFORM"},
-				{Header: "REPO"},
-				{Header: "WEBHOOK_URL"},
-				{Header: "WEBHOOK_SECRET_CONFIGURED"},
-			}
+			cols := append(projectCols(), output.Column{Header: "WEBHOOK_URL"}, output.Column{Header: "WEBHOOK_SECRET_CONFIGURED"})
 			webhookURL := ""
 			if res.Attributes.WebhookURL != nil {
 				webhookURL = *res.Attributes.WebhookURL
 			}
-			platform, err := projectPlatform(res)
+			row, err := projectRow(res.ID, res.Attributes, res)
 			if err != nil {
 				return err
 			}
-			rows := [][]string{{res.ID, res.Attributes.Name, platform, res.Attributes.GitRepoURL, webhookURL, fmt.Sprint(res.Attributes.WebhookSecretConfigured)}}
+			rows := [][]string{append(row, webhookURL, fmt.Sprint(res.Attributes.WebhookSecretConfigured))}
 			return r.Render(cols, rows, projectResource(res))
 		},
 	}
@@ -180,6 +243,8 @@ func createCmd() *cobra.Command {
 		pipeline   string
 		slug       string
 		repo       string
+
+		defaultAgentID int
 	)
 
 	cmd := &cobra.Command{
@@ -258,7 +323,11 @@ func createCmd() *cobra.Command {
 				effectiveSlug = derived
 			}
 
+			withDefaultAgent := cmd.Flags().Changed("default-agent-id")
 			if ctxutil.GlobalFlagsFrom(ctx).DryRun {
+				if withDefaultAgent {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "dry-run: default_agent_id=%d\n", defaultAgentID)
+				}
 				if repo != "" {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(),
 						"dry-run: would POST /api/projects {display_name=%q platform_id=%q git_repo_url=%q}\n",
@@ -298,6 +367,12 @@ func createCmd() *cobra.Command {
 				}
 			}
 
+			if withDefaultAgent {
+				if proj, ok := body["project"].(map[string]any); ok {
+					proj["default_agent_id"] = defaultAgentID
+				}
+			}
+
 			res, err := apiclient.WriteJSONAPISingleFull[ProjectAttrs](ctx, activeCtx, http.MethodPost, "/api/projects", body)
 			if err != nil {
 				return err
@@ -307,21 +382,15 @@ func createCmd() *cobra.Command {
 				return clierror.New(clierror.CodeServerError, "project created but no ID returned", "")
 			}
 
-			cols := []output.Column{
-				{Header: "ID"},
-				{Header: "NAME"},
-				{Header: "PLATFORM"},
-				{Header: "REPO"},
-			}
-			responsePlatformID, err := projectPlatform(res)
+			row, err := projectRow(res.ID, res.Attributes, res)
 			if err != nil {
 				return err
 			}
-			rows := [][]string{{res.ID, res.Attributes.Name, responsePlatformID, res.Attributes.GitRepoURL}}
-			return r.Render(cols, rows, projectResource(res))
+			return r.Render(projectCols(), [][]string{row}, projectResource(res))
 		},
 	}
 
+	cmd.Flags().IntVar(&defaultAgentID, "default-agent-id", 0, "Default agent ID of the project")
 	cmd.Flags().StringVar(&name, "name", "", "Human/display name for the project")
 	cmd.Flags().StringVar(&platformID, "platform-id", "", "Platform ID (alternative to --platform)")
 	cmd.Flags().StringVar(&platform, "platform", "", "Platform name or slug (resolved to ID; alternative to --platform-id)")
@@ -347,6 +416,8 @@ func updateCmd() *cobra.Command {
 		pipelineID      int
 		failurePolicy   string
 		fallbackAgentID int
+		defaultAgentID  int
+		clearDefault    bool
 	)
 
 	cmd := &cobra.Command{
@@ -355,6 +426,9 @@ func updateCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if clearDefault && cmd.Flags().Changed("default-agent-id") {
+				return clierror.New(clierror.CodeUsage, "cannot combine --default-agent-id and --clear-default-agent", "")
+			}
 			directSecret := cmd.Flags().Changed("webhook-signing-secret")
 			if directSecret && secretStdin {
 				return clierror.New(clierror.CodeUsage, "cannot combine --webhook-signing-secret and --webhook-signing-secret-stdin", "")
@@ -418,6 +492,11 @@ func updateCmd() *cobra.Command {
 			if cmd.Flags().Changed("fallback-agent-id") {
 				patch["fallback_agent_id"] = fallbackAgentID
 			}
+			if clearDefault {
+				patch["default_agent_id"] = nil
+			} else if cmd.Flags().Changed("default-agent-id") {
+				patch["default_agent_id"] = defaultAgentID
+			}
 
 			if len(patch) == 0 {
 				return clierror.New(clierror.CodeUsage, "no fields to update",
@@ -447,18 +526,11 @@ func updateCmd() *cobra.Command {
 				return err
 			}
 
-			cols := []output.Column{
-				{Header: "ID"},
-				{Header: "NAME"},
-				{Header: "PLATFORM"},
-				{Header: "REPO"},
-			}
-			responsePlatformID, err := projectPlatform(res)
+			row, err := projectRow(res.ID, res.Attributes, res)
 			if err != nil {
 				return err
 			}
-			rows := [][]string{{res.ID, res.Attributes.Name, responsePlatformID, res.Attributes.GitRepoURL}}
-			return r.Render(cols, rows, projectResource(res))
+			return r.Render(projectCols(), [][]string{row}, projectResource(res))
 		},
 	}
 
@@ -476,6 +548,8 @@ func updateCmd() *cobra.Command {
 	flagmeta.SchemaFromSpec(cmd, "agent-size-id", "#/components/schemas/ProjectAgentSizeUpdateId", false)
 	cmd.Flags().StringVar(&failurePolicy, "failure-policy", "", "Failure policy")
 	cmd.Flags().IntVar(&fallbackAgentID, "fallback-agent-id", 0, "Fallback agent ID")
+	cmd.Flags().IntVar(&defaultAgentID, "default-agent-id", 0, "Default agent ID of the project")
+	cmd.Flags().BoolVar(&clearDefault, "clear-default-agent", false, "Clear the default agent of the project")
 
 	return cmd
 }

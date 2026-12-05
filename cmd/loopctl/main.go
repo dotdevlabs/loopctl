@@ -22,6 +22,7 @@ import (
 	"github.com/dotdevlabs/loopctl/internal/platforms"
 	"github.com/dotdevlabs/loopctl/internal/projects"
 	"github.com/dotdevlabs/loopctl/internal/schema"
+	"github.com/dotdevlabs/loopctl/internal/stageagents"
 	"github.com/dotdevlabs/loopctl/internal/taskkinds"
 	"github.com/dotdevlabs/loopctl/internal/tasks"
 	"github.com/dotdevlabs/loopctl/internal/topup"
@@ -50,6 +51,7 @@ func rootConfig() root.BuildConfig {
 			pipelines.NewCmd(),
 			projects.NewCmd(),
 			schema.NewCmd(),
+			stageagents.NewCmd(),
 			tasks.NewCmd(),
 			taskkinds.NewCmd(),
 			topup.NewCmd(),

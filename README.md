@@ -134,6 +134,7 @@ loopctl projects create --name "Daybreak" --platform rails \
 | `--pipeline-id` | no | | Pipeline numeric ID (alternative to `--pipeline`) |
 | `--slug` | no | derived from `--name` | Repo slug override (lowercase letters/digits/hyphens, must start with a letter) |
 | `--repo` | no | | Existing repository URL; triggers existing-repo path instead of bootstrap |
+| `--default-agent-id` | no | | Numeric ID of the default agent of the project; sent only when given |
 
 \* Exactly one of `--platform` or `--platform-id` is required. Specifying both is an error.
 
@@ -174,12 +175,14 @@ loopctl projects update <id> --pipeline-id 9 --dry-run
 | `--agent-size-id` | string | Agent size ID from `agent-sizes list`. Use `--agent-size-id=` to clear the assignment. |
 | `--failure-policy` | string | Failure policy for tasks |
 | `--fallback-agent-id` | int | Fallback agent numeric ID |
+| `--default-agent-id` | int | Default agent numeric ID of the project |
+| `--clear-default-agent` | bool | Clear the default agent of the project (sends `default_agent_id: null`); cannot be combined with `--default-agent-id` |
 | `--webhook-url` | string | Stage-change webhook destination URL |
 | `--webhook-signing-secret` | string | Signing secret; prefer stdin to keep the value out of shell history |
 | `--webhook-signing-secret-stdin` | bool | Read the signing secret from standard input |
 | `--disable-webhook` | bool | Disable the webhook |
 
-At least one flag must be provided. Output columns on success: `ID`, `NAME`, `PLATFORM`, `REPO`. Use `--json` for the full resource.
+At least one flag must be provided. Output columns on success: `ID`, `NAME`, `PLATFORM`, `REPO`, `DEFAULT_AGENT`, `FALLBACK_AGENT` (the agent ids, blank when none). `projects list`, `projects get` and `projects create` show the same two columns. Use `--json` for the full resource.
 
 **API:** `PATCH /api/projects/:id`
 
@@ -274,6 +277,89 @@ loopctl agents set-default <id> --dry-run
 Output columns: `ID`, `NAME`, `LAUNCH_COMMAND`. Supports `--json` and `--dry-run` (prints the request and sends nothing).
 
 **API:** `PATCH /api/default_agent`
+
+#### stage-agents list
+
+List the agents that run each stage for the account, in stage order. A stage without an agent is not listed.
+
+```bash
+loopctl stage-agents list
+loopctl stage-agents list --json
+```
+
+Output columns: `STAGE`, `AGENT_ID`, `UPDATED_AT`. With `--json` the API response is printed.
+
+**API:** `GET /api/stage_agent_assignments`
+
+#### stage-agents set
+
+Set the agent that runs one stage for the account. The stage is one of `proposed`, `planning`, `implementing`, `documenting`, `verifying`, `reviewing`. Only an account owner can do this: the API answers 403 to any other caller, 422 when the agent does not exist, and 404 for an unknown stage. The API message is printed.
+
+```bash
+loopctl stage-agents set planning <agent-id>
+loopctl stage-agents set planning <agent-id> --dry-run
+```
+
+Output columns: `STAGE`, `AGENT_ID`, `UPDATED_AT`. Supports `--json` and `--dry-run`.
+
+**API:** `PATCH /api/stage_agent_assignments/:stage`
+
+#### stage-agents clear
+
+Clear the agent of one stage for the account (account owners only). Clearing a stage without an agent succeeds. Prints nothing on success. Supports `--dry-run`.
+
+```bash
+loopctl stage-agents clear planning
+```
+
+**API:** `DELETE /api/stage_agent_assignments/:stage`
+
+#### projects stage-agents list
+
+List the stage agents of one project, in stage order.
+
+```bash
+loopctl projects stage-agents list <project-id>
+```
+
+Output columns: `STAGE`, `AGENT_ID`, `UPDATED_AT`. Supports `--json`.
+
+**API:** `GET /api/projects/:project_id/stage_agent_assignments`
+
+#### projects stage-agents set
+
+Set the agent that runs one stage for a project. A project stage agent takes precedence over the account stage agent.
+
+```bash
+loopctl projects stage-agents set <project-id> implementing <agent-id>
+```
+
+Output columns: `STAGE`, `AGENT_ID`, `UPDATED_AT`. Supports `--json` and `--dry-run`.
+
+**API:** `PATCH /api/projects/:project_id/stage_agent_assignments/:stage`
+
+#### projects stage-agents clear
+
+Clear the agent of one stage for a project. Prints nothing on success. Supports `--dry-run`.
+
+```bash
+loopctl projects stage-agents clear <project-id> implementing
+```
+
+**API:** `DELETE /api/projects/:project_id/stage_agent_assignments/:stage`
+
+#### projects resolved-agents
+
+Show, for one project, the agent each stage resolves to and the level that gives it: `project` (a stage agent or the default agent of the project), `account` (a stage agent of the account) or `fallback` (the default agent of the account). Pipeline stages with their own agent are not part of this list.
+
+```bash
+loopctl projects resolved-agents <project-id>
+loopctl projects resolved-agents <project-id> --json
+```
+
+Output columns: `STAGE`, `AGENT_ID`, `LEVEL`. With `--json` the API response is printed.
+
+**API:** `GET /api/projects/:project_id/resolved_agents`
 
 ---
 
@@ -733,6 +819,7 @@ loopctl pipelines stages add <pipeline-id> --name review --dry-run
 | `--prompt-sections` | no | JSON object of prompt section overrides |
 | `--stage-triggers` | no | JSON array of stage trigger objects |
 | `--advance-requirements` | no | JSON array of requirement strings |
+| `--agent-id` | no | Numeric ID of the agent that runs this stage (sent only when given) |
 
 Output columns on success are `ID`, `NAME`, and `KIND`. Use `pipelines stages list --json` with the pipeline ID to retrieve the resulting stages.
 
@@ -759,6 +846,8 @@ loopctl pipelines stages update <pipeline-id> <stage-id> --gate human --dry-run
 ```
 
 Accepts the same flags as `stages add` except `--name` (the stage is identified by the `<stage-id>` positional argument). At least one flag must be provided.
+
+Use `--agent-id <agent-id>` to set the agent of the stage. The stages list and the update response show it in the `AGENT` column and as `attributes.agent_id` in JSON. The API contract types the stage `agent_id` as a non-null integer, so loopctl has no flag to clear it.
 
 Use `--approval-button-text "Approve release"` to set the button label and
 `--approval-button-text=` to restore the default. The stages list shows the label

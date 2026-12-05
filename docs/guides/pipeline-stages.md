@@ -120,3 +120,12 @@ are excluded.
 A missing or malformed stages relationship, a missing referenced stage, or stage
 attributes that cannot be decoded causes the command to fail with an error.
 API failures, including a missing pipeline, are also returned as errors.
+
+## Set the agent of a stage
+
+```bash
+loopctl pipelines stages add <pipeline-id> --custom-stage-name review --agent-id <agent-id>
+loopctl pipelines stages update <pipeline-id> <stage-id> --agent-id <agent-id>
+```
+
+The agent shows in the `AGENT` column of `pipelines stages list` and `update`, and as `attributes.agent_id` with `--json`. The API contract types the stage `agent_id` as a non-null integer, so loopctl has no flag to clear it. See [stage-agents.md](stage-agents.md) for how a stage agent relates to the project and account levels.

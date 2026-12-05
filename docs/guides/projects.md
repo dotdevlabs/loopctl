@@ -62,3 +62,13 @@ rotation.
 
 Webhook messages carry the task's [stage version](tasks.md#stage-versions),
 which is also available through task reads.
+
+## Set the default agent
+
+```bash
+loopctl projects create --name "Daybreak" --platform rails --default-agent-id <agent-id>
+loopctl projects update <id> --default-agent-id <agent-id>
+loopctl projects update <id> --clear-default-agent
+```
+
+`--clear-default-agent` cannot be combined with `--default-agent-id`. The output shows the `DEFAULT_AGENT` and `FALLBACK_AGENT` ids. Stage agents and the agent each stage resolves to are described in [stage-agents.md](stage-agents.md).

@@ -103,6 +103,22 @@ func TestCommandResponseContracts(t *testing.T) {
 		{"agents set-default 3", []responseStep{{method: "PATCH", path: "/api/default_agent", status: 422, overrides: map[string]any{
 			"/errors/0/detail": "Agent does not exist in this account.",
 		}}}, "Agent does not exist in this account."},
+		oneResponse("stage-agents list", "GET", "/api/stage_agent_assignments"),
+		oneResponse("stage-agents set planning 1", "PATCH", "/api/stage_agent_assignments/:stage"),
+		oneResponse("stage-agents clear planning", "DELETE", "/api/stage_agent_assignments/:stage"),
+		{"stage-agents set planning 2", []responseStep{{method: "PATCH", path: "/api/stage_agent_assignments/:stage", status: 403, overrides: map[string]any{
+			"/errors/0/detail": "Only an account owner can change the stage agents.",
+		}}}, "Only an account owner can change the stage agents."},
+		{"stage-agents set planning 3", []responseStep{{method: "PATCH", path: "/api/stage_agent_assignments/:stage", status: 422, overrides: map[string]any{
+			"/errors/0/detail": "Agent does not exist in this account.",
+		}}}, "Agent does not exist in this account."},
+		oneResponse("projects stage-agents list 1", "GET", "/api/projects/:project_id/stage_agent_assignments"),
+		oneResponse("projects stage-agents set 1 planning 1", "PATCH", "/api/projects/:project_id/stage_agent_assignments/:stage"),
+		oneResponse("projects stage-agents clear 1 planning", "DELETE", "/api/projects/:project_id/stage_agent_assignments/:stage"),
+		{"projects stage-agents set 1 planning 2", []responseStep{{method: "PATCH", path: "/api/projects/:project_id/stage_agent_assignments/:stage", status: 422, overrides: map[string]any{
+			"/errors/0/detail": "Agent does not exist in this account.",
+		}}}, "Agent does not exist in this account."},
+		oneResponse("projects resolved-agents 1", "GET", "/api/projects/:project_id/resolved_agents"),
 		{"credentials list", []responseStep{responseWith("GET", "/api/credential_sets", map[string]any{
 			"/data/0/relationships/tasks/data/0/id": "blocked-list-task",
 		})}, "blocked-list-task"},

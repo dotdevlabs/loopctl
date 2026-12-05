@@ -158,6 +158,7 @@ func stagesAddCmd() *cobra.Command {
 		promptSectionsJSON     string
 		stageTriggersJSON      string
 		advanceReqJSON         string
+		agentID                int64
 	)
 
 	cmd := &cobra.Command{
@@ -197,6 +198,10 @@ func stagesAddCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("on-failure") {
 				stage.OnFailure = onFailure
+			}
+			if cmd.Flags().Changed("agent-id") {
+				a := agentID
+				stage.AgentID = &a
 			}
 			if cmd.Flags().Changed("max-rework-count") {
 				v := maxReworkCount
@@ -298,6 +303,7 @@ func stagesAddCmd() *cobra.Command {
 	flagmeta.SchemaFromSpec(cmd, "stage-triggers", "#/components/schemas/PipelineStageTrigger", true)
 	cmd.Flags().StringVar(&advanceReqJSON, "advance-requirements", "", "JSON array of requirement strings")
 	flagmeta.SchemaFromSpec(cmd, "advance-requirements", "#/components/schemas/PipelineStageInput/properties/advance_requirements", false)
+	cmd.Flags().Int64Var(&agentID, "agent-id", 0, "Agent ID that runs this stage")
 	return cmd
 }
 
@@ -319,6 +325,7 @@ func stagesUpdateCmd() *cobra.Command {
 		promptSectionsJSON     string
 		stageTriggersJSON      string
 		advanceReqJSON         string
+		agentID                int64
 	)
 
 	cmd := &cobra.Command{
@@ -335,7 +342,7 @@ func stagesUpdateCmd() *cobra.Command {
 				"role", "stage-type", "custom-stage-name", "instructions",
 				"gate", "approval-button-text", "advance-notice", "position", "on-failure",
 				"max-rework-count", "rework-to-position", "rework-allowed-positions", "runs-in-container",
-				"prompt-sections", "stage-triggers", "advance-requirements",
+				"prompt-sections", "stage-triggers", "advance-requirements", "agent-id",
 			}
 			anyChanged := false
 			for _, f := range flagNames {
@@ -389,6 +396,9 @@ func stagesUpdateCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("on-failure") {
 				patch["on_failure"] = onFailure
+			}
+			if cmd.Flags().Changed("agent-id") {
+				patch["agent_id"] = agentID
 			}
 			if cmd.Flags().Changed("max-rework-count") {
 				patch["max_rework_count"] = maxReworkCount
@@ -462,6 +472,7 @@ func stagesUpdateCmd() *cobra.Command {
 	flagmeta.SchemaFromSpec(cmd, "stage-triggers", "#/components/schemas/PipelineStageTrigger", true)
 	cmd.Flags().StringVar(&advanceReqJSON, "advance-requirements", "", "JSON array of requirement strings")
 	flagmeta.SchemaFromSpec(cmd, "advance-requirements", "#/components/schemas/PipelineStageInput/properties/advance_requirements", false)
+	cmd.Flags().Int64Var(&agentID, "agent-id", 0, "Agent ID that runs this stage")
 	return cmd
 }
 

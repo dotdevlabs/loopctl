@@ -149,6 +149,31 @@ func TestAIJSON(t *testing.T) {
 			t.Errorf("agents %s missing from JSON reference", name)
 		}
 	}
+	stageAgentsRef := findCommand(ref.Commands, "stage-agents")
+	if stageAgentsRef == nil {
+		t.Fatal("stage-agents command missing")
+	}
+	for _, name := range []string{"list", "set", "clear"} {
+		if findCommand(stageAgentsRef.Subcommands, name) == nil {
+			t.Errorf("stage-agents %s missing from JSON reference", name)
+		}
+	}
+	projectsRef := findCommand(ref.Commands, "projects")
+	if projectsRef == nil {
+		t.Fatal("projects command missing")
+	}
+	projectStageAgents := findCommand(projectsRef.Subcommands, "stage-agents")
+	if projectStageAgents == nil {
+		t.Fatal("projects stage-agents missing from JSON reference")
+	}
+	for _, name := range []string{"list", "set", "clear"} {
+		if findCommand(projectStageAgents.Subcommands, name) == nil {
+			t.Errorf("projects stage-agents %s missing from JSON reference", name)
+		}
+	}
+	if findCommand(projectsRef.Subcommands, "resolved-agents") == nil {
+		t.Error("projects resolved-agents missing from JSON reference")
+	}
 	comments := findCommand(tasksRef.Subcommands, "comments")
 	if comments == nil {
 		t.Fatal("tasks comments missing")
@@ -208,6 +233,20 @@ func TestAIMarkdown(t *testing.T) {
 	for _, want := range []string{"### default\n", "### set-default <id>\n"} {
 		if !strings.Contains(agentsSection, want) {
 			t.Errorf("agents section missing %q in Markdown reference", want)
+		}
+	}
+	_, stageSection, _ := strings.Cut(got, "\n## stage-agents\n")
+	stageSection, _, _ = strings.Cut(stageSection, "\n## ")
+	for _, want := range []string{"### list\n", "### set <stage> <agent-id>\n", "### clear <stage>\n"} {
+		if !strings.Contains(stageSection, want) {
+			t.Errorf("stage-agents section missing %q in Markdown reference", want)
+		}
+	}
+	_, projectsSection, _ := strings.Cut(got, "\n## projects\n")
+	projectsSection, _, _ = strings.Cut(projectsSection, "\n## ")
+	for _, want := range []string{"### resolved-agents <project-id>\n", "### stage-agents\n", "#### set <project-id> <stage> <agent-id>\n"} {
+		if !strings.Contains(projectsSection, want) {
+			t.Errorf("projects section missing %q in Markdown reference", want)
 		}
 	}
 	if !strings.Contains(got, "| yes |") {
