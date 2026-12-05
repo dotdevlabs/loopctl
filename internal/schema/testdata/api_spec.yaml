@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 0.2.23
+  version: 0.2.24
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
@@ -597,6 +597,9 @@ components:
           enum:
           - starting
           - waiting
+          - code_received
+          - submitting
+          - rejected
           - completed
           - failed
           - expired
@@ -3166,6 +3169,96 @@ components:
       - account_id
       - created_at
       - updated_at
+    StageAgentAssignmentAttributes:
+      type: object
+      properties:
+        stage:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - stage
+      - created_at
+      - updated_at
+    StageAgentAssignmentResource:
+      type: object
+      required:
+      - type
+      - id
+      - attributes
+      - relationships
+      properties:
+        type:
+          type: string
+          enum:
+          - stage_agent_assignments
+        id:
+          type: string
+        attributes:
+          "$ref": "#/components/schemas/StageAgentAssignmentAttributes"
+        relationships:
+          type: object
+          required:
+          - agent
+          - project
+          - account
+          properties:
+            agent:
+              "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+            project:
+              "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+            account:
+              "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+          additionalProperties: false
+      additionalProperties: false
+    ResolvedAgentAttributes:
+      type: object
+      properties:
+        stage:
+          type: string
+        level:
+          type: string
+          enum:
+          - project
+          - account
+          - fallback
+      additionalProperties: false
+      required:
+      - stage
+      - level
+    ResolvedAgentResource:
+      type: object
+      required:
+      - type
+      - id
+      - attributes
+      - relationships
+      properties:
+        type:
+          type: string
+          enum:
+          - resolved_agents
+        id:
+          type: string
+        attributes:
+          "$ref": "#/components/schemas/ResolvedAgentAttributes"
+        relationships:
+          type: object
+          required:
+          - agent
+          - project
+          properties:
+            agent:
+              "$ref": "#/components/schemas/JsonApiToOneRelationship"
+            project:
+              "$ref": "#/components/schemas/JsonApiToOneRelationship"
+          additionalProperties: false
+      additionalProperties: false
     TopupPackageAttributes:
       type: object
       properties:
@@ -5304,13 +5397,22 @@ paths:
   "/api/credential_device_authorizations/{id}":
     patch:
       operationId: patch-api-credential-device-authorization
-      summary: Update a Codex device-authorization attempt
-      description: Called only by the temporary Codex device-authentication pod. `waiting`
-        publishes the one-time user code, `completed` atomically stores the base64-encoded
-        Codex auth.json in the existing OpenAI credential set, and `failed` ends the
-        attempt without changing that credential. Expired, completed, failed, or superseded
-        attempts cannot replace a credential. The attempt is represented by a signed
-        15-minute callback token and an expiring cache entry; it is not persisted.
+      summary: Update a credential device-authorization attempt
+      description: Called only by the temporary sign-in container of a Codex, Antigravity
+        or Grok attempt. For Grok, `waiting` publishes the sign-in URL (and, when the
+        sign-in page shows one, a short code), `completed` stores the signed-in session
+        file (`login_state`) as a new revision of the credential with a new login id,
+        and `failed` ends the attempt without changing it; Grok has no code step. For
+        Codex, `waiting` publishes the one-time user code, `completed`
+        atomically stores the base64-encoded Codex auth.json in the existing OpenAI
+        credential set, and `failed` ends the attempt without changing that credential.
+        For Antigravity, `waiting` publishes the Google authorization URL, `rejected`
+        reports that Google refused the entered code and asks for a new one, `completed`
+        stores the sign-in files (`login_state`) as a new revision of the credential
+        and `failed` ends the attempt without changing it. Expired, completed, failed,
+        or superseded attempts cannot replace a credential. The attempt is represented
+        by a signed 15-minute callback token and a persisted attempt record that is
+        removed when the attempt ends.
       security:
       - deviceAuthorization: []
       parameters:
@@ -5389,6 +5491,72 @@ paths:
                             type: string
                             enum:
                             - failed
+                      - type: object
+                        additionalProperties: false
+                        required:
+                        - state
+                        - authorization_url
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                            - waiting
+                          authorization_url:
+                            type: string
+                            pattern: "^https://accounts\\.google\\.com/"
+                            maxLength: 4096
+                            description: Google authorization URL printed by the Antigravity
+                              sign-in container. Only an Antigravity attempt accepts it.
+                      - type: object
+                        additionalProperties: false
+                        required:
+                        - state
+                        - authorization_url
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                            - waiting
+                          authorization_url:
+                            type: string
+                            pattern: "^https://([a-z0-9-]+\\.)*(cursor\\.com|x\\.ai)/"
+                            maxLength: 4096
+                            description: Sign-in URL printed by `grok login --device-auth`.
+                              Only a Grok attempt accepts it, and only on a cursor.com
+                              or x.ai host.
+                          user_code:
+                            type: string
+                            pattern: "^[A-Za-z0-9-]{3,64}$"
+                            description: Optional short code that the sign-in page
+                              shows. Only a Grok attempt accepts it.
+                      - type: object
+                        additionalProperties: false
+                        required:
+                        - state
+                        - login_state
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                            - completed
+                          login_state:
+                            type: string
+                            minLength: 2
+                            maxLength: 102400
+                            description: For Antigravity, the JSON bundle of the sign-in
+                              files (format loopcontrol-agy-login-v1). It must be signed
+                              in and holds no conversations, hooks or settings. For
+                              Grok, the content of the signed-in ~/.grok/auth.json,
+                              which must be a JSON object that holds a token.
+                      - type: object
+                        additionalProperties: false
+                        required:
+                        - state
+                        properties:
+                          state:
+                            type: string
+                            enum:
+                            - rejected
               x-loopcontrol-open-reason: ignored_inputs
               x-loopcontrol-input-policy: Unknown top-level input keys are tolerated
                 and discarded. Listed properties define the consumed input vocabulary,
@@ -5754,11 +5922,491 @@ paths:
             - auth_config
             request_media_type: application/vnd.api+json
             response_media_type: application/vnd.api+json
+          waiting_authorization_url:
+            status: 200
+            setup:
+            - antigravity_device_authorization
+            path:
+              id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            body:
+              data:
+                type: credential_device_authorizations
+                id:
+                  fixture:
+                    resource: device_authorization
+                    identity: contract
+                attributes:
+                  state: waiting
+                  authorization_url: https://accounts.google.com/o/oauth2/v2/auth?state=contract
+            media_type: application/vnd.api+json
+          rejected_code:
+            status: 200
+            setup:
+            - antigravity_device_authorization
+            path:
+              id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            body:
+              data:
+                type: credential_device_authorizations
+                id:
+                  fixture:
+                    resource: device_authorization
+                    identity: contract
+                attributes:
+                  state: rejected
+            media_type: application/vnd.api+json
+          completed_login:
+            status: 200
+            setup:
+            - antigravity_device_authorization
+            path:
+              id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            body:
+              data:
+                type: credential_device_authorizations
+                id:
+                  fixture:
+                    resource: device_authorization
+                    identity: contract
+                attributes:
+                  state: completed
+                  login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"contract-login","files":{".gemini/oauth_creds.json":"e30=",".local/share/keyrings/login.keyring":"cmluZy1uZXc="}}'
+            media_type: application/vnd.api+json
+          missing_nested_attributes_authorization_url:
+            status: 422
+            setup:
+            - antigravity_device_authorization
+            path:
+              id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            body:
+              data:
+                type: credential_device_authorizations
+                id:
+                  fixture:
+                    resource: device_authorization
+                    identity: contract
+                attributes:
+                  state: waiting
+                  authorization_url: https://accounts.google.com/o/oauth2/v2/auth?state=contract
+            media_type: application/vnd.api+json
+            omit_body_field:
+            - data
+            - attributes
+            - authorization_url
+            request_media_type: application/vnd.api+json
+            response_media_type: application/vnd.api+json
+          missing_nested_attributes_login_state:
+            status: 422
+            setup:
+            - antigravity_device_authorization
+            path:
+              id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            body:
+              data:
+                type: credential_device_authorizations
+                id:
+                  fixture:
+                    resource: device_authorization
+                    identity: contract
+                attributes:
+                  state: completed
+                  login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"contract-login","files":{".gemini/oauth_creds.json":"e30=",".local/share/keyrings/login.keyring":"cmluZy1uZXc="}}'
+            media_type: application/vnd.api+json
+            omit_body_field:
+            - data
+            - attributes
+            - login_state
+            request_media_type: application/vnd.api+json
+            response_media_type: application/vnd.api+json
         input_constraints:
         - field: ''
           operation: expect
           arguments:
           - 'data: {}'
+  "/api/credential_device_authorizations/{credential_device_authorization_id}/authorization_code":
+    post:
+      operationId: post-api-credential-device-authorization-authorization-code
+      summary: Claim the authorization code that the user entered for an Antigravity sign-in
+      description: Called only by the temporary Antigravity sign-in container with
+        its device-authorization callback token. Returns the authorization code that
+        the user entered on the Credentials page and removes it from LoopControl, so
+        a code is returned once. The code is null while the user has not entered one.
+        This is the only response that carries the code; the sign-in container types
+        it into the Antigravity prompt.
+      security:
+      - deviceAuthorization: []
+      parameters:
+      - name: credential_device_authorization_id
+        in: path
+        required: true
+        description: Random nonce identifying the credential device-authorization
+          attempt
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+      responses:
+        '200':
+          description: The entered code, or null when no code waits
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - meta
+                properties:
+                  meta:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - authorization_code
+                    properties:
+                      authorization_code:
+                        type: string
+                        nullable: true
+        '401':
+          description: Missing, invalid, or expired device-authorization callback
+            credential
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/Errors"
+        '404':
+          description: Device authorization not found, inactive, or not the one of
+            the callback credential
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/Errors"
+      x-loopcontrol-contract:
+        input_constraints: []
+        scenarios:
+          none_waiting:
+            status: 200
+            setup:
+            - antigravity_device_authorization
+            path:
+              credential_device_authorization_id:
+                fixture:
+                  resource: device_authorization
+                  identity: contract
+            media_type: application/vnd.api+json
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              credential_device_authorization_id: '00000000000000000000000000000000'
+          missing:
+            status: 404
+            setup:
+            - antigravity_device_authorization
+            path:
+              credential_device_authorization_id: '00000000000000000000000000000000'
+            media_type: application/vnd.api+json
+  "/api/agent_sessions/{agent_session_id}/agy_login":
+    post:
+      operationId: post-api-agent-session-agy-login
+      summary: Save the Antigravity sign-in state of a running container
+      description: Agent token only. The container sends its complete sign-in state
+        (format loopcontrol-agy-login-v1) after the state changed, for example after
+        an Antigravity token refresh. The credential must be assigned in the environment
+        of the session with the file path .gemini/loopcontrol-agy-login.json. A changed
+        state becomes a new revision of the same credential (202), an unchanged state
+        creates none (200). A state that is empty, signed out, or holds files other
+        than the sign-in files is rejected (422). A state that started before a newer
+        sign-in of the user, identified by its login id, is never stored (409). The
+        response has no body and contains no credential content.
+      parameters:
+      - name: agent_session_id
+        in: path
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential_set_id, login_state]
+              properties:
+                credential_set_id: {type: integer}
+                login_state:
+                  type: string
+                  maxLength: 102400
+      responses:
+        '200': {description: The state equals the stored state; no revision was created.}
+        '202': {description: The state was stored as a new revision of the credential.}
+        '409': {description: The state belongs to an older sign-in than the stored credential; nothing was stored.}
+        '422': {description: The state is empty, signed out, or not a valid sign-in state; nothing was stored.}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-loopcontrol-contract:
+        input_constraints:
+        - {field: '', operation: require, arguments: [':credential_set_id']}
+        - {field: '', operation: require, arguments: [':login_state']}
+        scenarios:
+          changed:
+            status: 202
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"login-one","files":{".gemini/oauth_creds.json":"eyJyZWZyZXNoIjoidHdvIn0=",".local/share/keyrings/login.keyring":"a2V5cmluZy1vbmU="}}'
+          unchanged:
+            status: 200
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"login-one","files":{".gemini/oauth_creds.json":"eyJyZWZyZXNoIjoib25lIn0=",".local/share/keyrings/login.keyring":"a2V5cmluZy1vbmU="}}'
+          older_sign_in:
+            status: 409
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"login-before","files":{".gemini/oauth_creds.json":"eyJyZWZyZXNoIjoidHdvIn0=",".local/share/keyrings/login.keyring":"a2V5cmluZy1vbmU="}}'
+          empty_state:
+            status: 422
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{"format":"loopcontrol-agy-login-v1","login_id":"login-one","files":{}}'
+          missing_input:
+            status: 400
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{}'
+            omit_body_field: credential_set_id
+            request_media_type: application/json
+          missing_login_state:
+            status: 400
+            setup: [agy_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: agy_session_credential}}
+              login_state: '{}'
+            omit_body_field: login_state
+            request_media_type: application/json
+          unauthenticated:
+            status: 401
+            setup: [unauthenticated]
+            path: {agent_session_id: missing}
+            body: {}
+          missing:
+            status: 404
+            setup: [authenticated]
+            path: {agent_session_id: missing}
+            body: {}
+  "/api/agent_sessions/{agent_session_id}/grok_login":
+    post:
+      operationId: post-api-agent-session-grok-login
+      summary: Save the Grok sign-in session of a running container
+      description: Agent token only. The container sends the content of its ~/.grok/auth.json
+        after the file changed, for example after a Grok token refresh, together with
+        the login id and the credential revision it started from (base_revision). The
+        credential must be assigned in the environment of the session with the file
+        path .grok/auth.json and must hold a managed Grok sign-in (format loopcontrol-grok-login-v1).
+        A changed session whose login id is the stored one and whose base revision is
+        the stored revision becomes a new revision of the same credential (202). A
+        session equal to the stored one creates no revision (200). A session that is
+        empty, signed out or too large is rejected (422). A session from a sign-in
+        older than the stored one (a newer sign-in of the user), a session based on
+        an older revision (another container saved first) and a credential that holds
+        a hand-stored file are never stored (409); the container then adopts the stored
+        session. The 200 and 202 responses carry only the current revision and no
+        credential content; the other responses have no body.
+      parameters:
+      - name: agent_session_id
+        in: path
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential_set_id, login_id, base_revision, login_state]
+              properties:
+                credential_set_id: {type: integer}
+                login_id: {type: string}
+                base_revision: {type: string}
+                login_state:
+                  type: string
+                  maxLength: 102400
+      responses:
+        '200':
+          description: The session equals the stored session; no revision was created.
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [meta]
+                properties:
+                  meta:
+                    type: object
+                    additionalProperties: false
+                    required: [revision]
+                    properties:
+                      revision: {type: string}
+        '202':
+          description: The session was stored as a new revision of the credential.
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [meta]
+                properties:
+                  meta:
+                    type: object
+                    additionalProperties: false
+                    required: [revision]
+                    properties:
+                      revision: {type: string}
+        '409': {description: The session belongs to an older sign-in or an older revision than the stored credential; nothing was stored.}
+        '422': {description: The session is empty, signed out or too large; nothing was stored.}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-loopcontrol-contract:
+        input_constraints:
+        - {field: '', operation: require, arguments: [':credential_set_id']}
+        - {field: '', operation: require, arguments: [':login_id']}
+        - {field: '', operation: require, arguments: [':base_revision']}
+        - {field: '', operation: require, arguments: [':login_state']}
+        scenarios:
+          changed:
+            status: 202
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: {fixture: {resource: credential_revision, identity: grok_session_credential}}
+              login_state: '{"access_token":"access-one","refresh_token":"refresh-two"}'
+            media_type: application/vnd.api+json
+          unchanged:
+            status: 200
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: {fixture: {resource: credential_revision, identity: grok_session_credential}}
+              login_state: '{"access_token":"access-one","refresh_token":"refresh-one"}'
+            media_type: application/vnd.api+json
+          older_sign_in:
+            status: 409
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-before
+              base_revision: {fixture: {resource: credential_revision, identity: grok_session_credential}}
+              login_state: '{"access_token":"access-one","refresh_token":"refresh-two"}'
+          stale_base:
+            status: 409
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: 'v2:older'
+              login_state: '{"access_token":"access-one","refresh_token":"refresh-two"}'
+          empty_state:
+            status: 422
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: {fixture: {resource: credential_revision, identity: grok_session_credential}}
+              login_state: '{}'
+          missing_input:
+            status: 400
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: 'v2:older'
+              login_state: '{}'
+            omit_body_field: credential_set_id
+            request_media_type: application/json
+          missing_login_state:
+            status: 400
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: 'v2:older'
+              login_state: '{}'
+            omit_body_field: login_state
+            request_media_type: application/json
+          missing_login_id:
+            status: 400
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: 'v2:older'
+              login_state: '{}'
+            omit_body_field: login_id
+            request_media_type: application/json
+          missing_base_revision:
+            status: 400
+            setup: [grok_authentication]
+            path: {agent_session_id: {fixture: {resource: agent_session}}}
+            body:
+              credential_set_id: {fixture: {resource: credential_set, identity: grok_session_credential}}
+              login_id: login-one
+              base_revision: 'v2:older'
+              login_state: '{}'
+            omit_body_field: base_revision
+            request_media_type: application/json
+          unauthenticated:
+            status: 401
+            setup: [unauthenticated]
+            path: {agent_session_id: missing}
+            body: {}
+          missing:
+            status: 404
+            setup: [authenticated]
+            path: {agent_session_id: missing}
+            body: {}
   "/status":
     get:
       operationId: get-status
@@ -10046,6 +10694,10 @@ paths:
                           properties:
                             agent_size:
                               "$ref": "#/components/schemas/ProjectAgentSizeRelationship"
+                            default_agent:
+                              "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+                            fallback_agent:
+                              "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
                             platform:
                               "$ref": "#/components/schemas/JsonApiToOneRelationship"
                             pipeline:
@@ -10058,6 +10710,8 @@ paths:
                           - pipeline
                           - environment
                           - agent_size
+                          - default_agent
+                          - fallback_agent
                         links:
                           type: object
                           required:
@@ -10251,8 +10905,10 @@ paths:
                       type: string
                     fallback_agent_id:
                       type: integer
+                      nullable: true
                     default_agent_id:
                       type: integer
+                      nullable: true
                     mcp_config:
                       type: object
                       additionalProperties: true
@@ -10347,9 +11003,15 @@ paths:
                         - pipeline
                         - environment
                         - agent_size
+                        - default_agent
+                        - fallback_agent
                         properties:
                           agent_size:
                             "$ref": "#/components/schemas/ProjectAgentSizeRelationship"
+                          default_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+                          fallback_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
                           platform:
                             type: object
                             additionalProperties: false
@@ -10610,6 +11272,10 @@ paths:
                         properties:
                           agent_size:
                             "$ref": "#/components/schemas/ProjectAgentSizeRelationship"
+                          default_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+                          fallback_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
                           platform:
                             "$ref": "#/components/schemas/JsonApiToOneRelationship"
                           pipeline:
@@ -10622,6 +11288,8 @@ paths:
                         - pipeline
                         - environment
                         - agent_size
+                        - default_agent
+                        - fallback_agent
                       links:
                         type: object
                         required:
@@ -10734,8 +11402,10 @@ paths:
                       type: string
                     fallback_agent_id:
                       type: integer
+                      nullable: true
                     default_agent_id:
                       type: integer
+                      nullable: true
                     mcp_config:
                       type: object
                       additionalProperties: true
@@ -10783,6 +11453,10 @@ paths:
                         properties:
                           agent_size:
                             "$ref": "#/components/schemas/ProjectAgentSizeRelationship"
+                          default_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
+                          fallback_agent:
+                            "$ref": "#/components/schemas/JsonApiNullableToOneRelationship"
                           platform:
                             "$ref": "#/components/schemas/JsonApiToOneRelationship"
                           pipeline:
@@ -10795,6 +11469,8 @@ paths:
                         - pipeline
                         - environment
                         - agent_size
+                        - default_agent
+                        - fallback_agent
                       links:
                         type: object
                         required:
@@ -19429,6 +20105,633 @@ paths:
           operation: expect
           arguments:
           - 'default_agent: [ :agent_id ]'
+  "/api/stage_agent_assignments":
+    get:
+      operationId: get-api-stage-agent-assignments
+      summary: Lists the stage agents of the account, in the order of the stages. A stage without an agent is not listed.
+      responses:
+        '200':
+          description: The stage agents of the account
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/StageAgentAssignmentResource"
+                additionalProperties: false
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+        input_constraints: []
+  "/api/stage_agent_assignments/{stage}":
+    patch:
+      operationId: patch-api-stage-agent-assignment
+      summary: Sets or replaces the agent that runs one stage for the account. Only account owners may do this. A project and a pipeline stage can still choose another agent.
+      parameters:
+      - name: stage
+        in: path
+        required: true
+        schema:
+          type: string
+        description: One of proposed, planning, implementing, documenting, verifying, reviewing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - stage_agent_assignment
+              properties:
+                stage_agent_assignment:
+                  type: object
+                  required:
+                  - agent_id
+                  properties:
+                    agent_id:
+                      type: integer
+                  additionalProperties: true
+                  x-loopcontrol-open-reason: ignored_inputs
+                  x-loopcontrol-input-policy: Unknown keys are discarded by Rails
+                    strong parameters; consumed keys remain checked independently.
+              additionalProperties: true
+              x-loopcontrol-open-reason: ignored_inputs
+              x-loopcontrol-input-policy: Unknown top-level input keys are tolerated
+                and discarded. Listed properties define the consumed input vocabulary,
+                enforced independently by source and runtime observation.
+      responses:
+        '200':
+          description: The stage agent that is now set
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/StageAgentAssignmentResource"
+                additionalProperties: false
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '403':
+          description: The caller is not an account owner, or authenticates as an agent
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '422':
+          description: The agent does not exist or belongs to another account
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_404:
+            status: 404
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              stage: contract-unknown-stage
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_422:
+            status: 422
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id: 0
+          missing_stage_agent_assignment_json:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              stage: planning
+            omit_body_field: stage_agent_assignment
+            request_media_type: application/json
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          forbidden:
+            status: 403
+            setup:
+            - authenticated
+            - non_owner
+            media_type: application/vnd.api+json
+            path:
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          missing_nested_stage_agent_assignment_agent_id:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+            omit_body_field:
+            - stage_agent_assignment
+            - agent_id
+            request_media_type: application/json
+            response_media_type: application/vnd.api+json
+        input_constraints:
+        - field: ''
+          operation: expect
+          arguments:
+          - 'stage_agent_assignment: [ :agent_id ]'
+    delete:
+      operationId: delete-api-stage-agent-assignment
+      summary: Clears the agent that runs one stage for the account. Only account owners may do this. Idempotent; a stage without an agent also answers 204.
+      parameters:
+      - name: stage
+        in: path
+        required: true
+        schema:
+          type: string
+        description: One of proposed, planning, implementing, documenting, verifying, reviewing.
+      responses:
+        '204':
+          description: The stage agent is cleared (or was not set)
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '403':
+          description: The caller is not an account owner, or authenticates as an agent
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 204
+            setup:
+            - authenticated
+            path:
+              stage: reviewing
+          error_404:
+            status: 404
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              stage: contract-unknown-stage
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              stage: reviewing
+          forbidden:
+            status: 403
+            setup:
+            - authenticated
+            - non_owner
+            media_type: application/vnd.api+json
+            path:
+              stage: reviewing
+        input_constraints: []
+  "/api/projects/{project_id}/stage_agent_assignments":
+    get:
+      operationId: get-api-project-stage-agent-assignments
+      summary: Lists the stage agents of a project, in the order of the stages. A stage without an agent is not listed.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The stage agents of the project
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/StageAgentAssignmentResource"
+                additionalProperties: false
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+          error_404:
+            status: 404
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              project_id: '999999999'
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+        input_constraints: []
+  "/api/projects/{project_id}/stage_agent_assignments/{stage}":
+    patch:
+      operationId: patch-api-project-stage-agent-assignment
+      summary: Sets or replaces the agent that runs one stage for a project. It wins over the default agent of the project and over the stage agents of the account.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: stage
+        in: path
+        required: true
+        schema:
+          type: string
+        description: One of proposed, planning, implementing, documenting, verifying, reviewing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - stage_agent_assignment
+              properties:
+                stage_agent_assignment:
+                  type: object
+                  required:
+                  - agent_id
+                  properties:
+                    agent_id:
+                      type: integer
+                  additionalProperties: true
+                  x-loopcontrol-open-reason: ignored_inputs
+                  x-loopcontrol-input-policy: Unknown keys are discarded by Rails
+                    strong parameters; consumed keys remain checked independently.
+              additionalProperties: true
+              x-loopcontrol-open-reason: ignored_inputs
+              x-loopcontrol-input-policy: Unknown top-level input keys are tolerated
+                and discarded. Listed properties define the consumed input vocabulary,
+                enforced independently by source and runtime observation.
+      responses:
+        '200':
+          description: The stage agent that is now set
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/StageAgentAssignmentResource"
+                additionalProperties: false
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '422':
+          description: The agent does not exist or belongs to another account
+          content:
+            application/vnd.api+json:
+              schema:
+                "$ref": "#/components/schemas/JsonApiErrors"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_404:
+            status: 404
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              project_id: '999999999'
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_404_unknown_stage:
+            status: 404
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: contract-unknown-stage
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          error_422:
+            status: 422
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id: 0
+          missing_stage_agent_assignment_json:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: planning
+            omit_body_field: stage_agent_assignment
+            request_media_type: application/json
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+          missing_nested_stage_agent_assignment_agent_id:
+            status: 400
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: planning
+            body:
+              stage_agent_assignment:
+                agent_id:
+                  fixture:
+                    resource: agent
+                    identity: default_agent
+            omit_body_field:
+            - stage_agent_assignment
+            - agent_id
+            request_media_type: application/json
+            response_media_type: application/vnd.api+json
+        input_constraints:
+        - field: ''
+          operation: expect
+          arguments:
+          - 'stage_agent_assignment: [ :agent_id ]'
+    delete:
+      operationId: delete-api-project-stage-agent-assignment
+      summary: Clears the agent that runs one stage for a project. Idempotent; a stage without an agent also answers 204.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: stage
+        in: path
+        required: true
+        schema:
+          type: string
+        description: One of proposed, planning, implementing, documenting, verifying, reviewing.
+      responses:
+        '204':
+          description: The stage agent is cleared (or was not set)
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 204
+            setup:
+            - authenticated
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: implementing
+          error_404:
+            status: 404
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id: '999999999'
+              stage: implementing
+          error_404_unknown_stage:
+            status: 404
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: contract-unknown-stage
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+              stage: implementing
+        input_constraints: []
+  "/api/projects/{project_id}/resolved_agents":
+    get:
+      operationId: get-api-project-resolved-agents
+      summary: Lists, for every stage, the agent a project resolves to and the level that gives it. The level is project (a stage agent or the default agent of the project), account (a stage agent of the account) or fallback (the default agent of the account). Pipeline stages with their own agent are not part of this list. The read changes no data.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: One resolved agent for each stage, in the order of the stages
+          content:
+            application/vnd.api+json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ResolvedAgentResource"
+                additionalProperties: false
+        '401':
+          description: Missing or invalid bearer token; the response body is empty.
+        '404':
+          "$ref": "#/components/responses/NotFound"
+      x-loopcontrol-contract:
+        scenarios:
+          success:
+            status: 200
+            setup:
+            - authenticated
+            media_type: application/vnd.api+json
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+          error_404:
+            status: 404
+            setup:
+            - documented_error
+            media_type: application/vnd.api+json
+            path:
+              project_id: '999999999'
+          unauthenticated:
+            status: 401
+            setup:
+            - unauthenticated
+            path:
+              project_id:
+                fixture:
+                  resource: project
+                  identity: contract
+        input_constraints: []
   "/api/account_pipeline_defaults/{kind}":
     patch:
       operationId: patch-api-account-pipeline-default
