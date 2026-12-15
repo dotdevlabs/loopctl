@@ -46,6 +46,8 @@ func projectCols() []output.Column {
 		{Header: "NAME"},
 		{Header: "PLATFORM"},
 		{Header: "REPO"},
+		{Header: "REPO_STATE"},
+		{Header: "REPO_FAILURE_REASON"},
 		{Header: "DEFAULT_AGENT"},
 		{Header: "FALLBACK_AGENT"},
 	}
@@ -60,7 +62,15 @@ func projectRow(id string, attrs ProjectAttrs, resource interface{ DecodeRelatio
 	if err != nil {
 		return nil, err
 	}
-	return []string{id, attrs.Name, platform, attrs.GitRepoURL, def, fb}, nil
+	return []string{id, attrs.Name, platform, attrs.GitRepoURL,
+		strOrEmpty(attrs.RepositoryState), strOrEmpty(attrs.RepositoryFailureReason), def, fb}, nil
+}
+
+func strOrEmpty(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func projectPlatform(resource interface{ DecodeRelationship(string, any) error }) (string, error) {
@@ -78,6 +88,8 @@ type ProjectAttrs struct {
 	Name                    string  `json:"name"`
 	DisplayName             string  `json:"display_name"`
 	GitRepoURL              string  `json:"git_repo_url"`
+	RepositoryState         *string `json:"repository_state"`
+	RepositoryFailureReason *string `json:"repository_failure_reason"`
 	GitBranch               string  `json:"git_branch"`
 	CreatedAt               string  `json:"created_at"`
 }
@@ -182,10 +194,7 @@ func getCmd() *cobra.Command {
 			}
 
 			cols := append(projectCols(), output.Column{Header: "WEBHOOK_URL"}, output.Column{Header: "WEBHOOK_SECRET_CONFIGURED"})
-			webhookURL := ""
-			if res.Attributes.WebhookURL != nil {
-				webhookURL = *res.Attributes.WebhookURL
-			}
+			webhookURL := strOrEmpty(res.Attributes.WebhookURL)
 			row, err := projectRow(res.ID, res.Attributes, res)
 			if err != nil {
 				return err
@@ -219,6 +228,17 @@ type pipelineLookup struct {
 	Name string `json:"name"`
 }
 
+func repoFlagError(_ *cobra.Command, err error) error {
+	if missing, ok := err.(*pflag.ValueRequiredError); ok && missing.GetFlag().Name == "repo" {
+		return validateRepo("")
+	}
+	return err
+}
+
+const repositoryHelp = "Repository setup continues in the background after projects create returns. " +
+	"Check REPO_STATE with loopctl projects get <id> (pending, created or failed). " +
+	"If failed, read REPO_FAILURE_REASON and retry with loopctl projects update <id> --repo org/name."
+
 func createCmd() *cobra.Command {
 	var (
 		name       string
@@ -237,7 +257,8 @@ func createCmd() *cobra.Command {
 		Use:   "create",
 		Short: "Create a project and link or create its GitHub repository",
 		Long: `Specify --repo org/name. LoopControl links an existing repository or creates
-a missing repository. New repositories are private unless you pass --public.`,
+a missing repository. New repositories are private unless you pass --public.
+The project initially returns with repository state pending.`,
 		Example: `  # Create a new private repository
   loopctl projects create --name Daybreak --platform rails --repo acme/daybreak
 
@@ -364,14 +385,9 @@ a missing repository. New repositories are private unless you pass --public.`,
 	cmd.Flags().StringVar(&pipelineID, "pipeline-id", "", "Pipeline ID (sets the project's default pipeline)")
 	cmd.Flags().StringVar(&pipeline, "pipeline", "", "Pipeline name or slug (resolved to ID; alternative to --pipeline-id)")
 	cmd.Flags().StringVar(&slug, "slug", "", "Project slug (the API derives it from --name when omitted)")
-	cmd.Flags().StringVar(&repo, "repo", "", "Required GitHub repository in org/name form")
+	cmd.Flags().StringVar(&repo, "repo", "", "Required GitHub repository in org/name form. "+repositoryHelp)
 	cmd.Flags().BoolVar(&public, "public", false, "Make a new repository public (default private)")
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		if missing, ok := err.(*pflag.ValueRequiredError); ok && missing.GetFlag().Name == "repo" {
-			return validateRepo("")
-		}
-		return err
-	})
+	cmd.SetFlagErrorFunc(repoFlagError)
 	_ = cmd.MarkFlagRequired("repo")
 
 	_ = cmd.MarkFlagRequired("name")
@@ -380,7 +396,7 @@ a missing repository. New repositories are private unless you pass --public.`,
 }
 
 func updateCmd() *cobra.Command {
-	var webhookURL, webhookSecret, agentSizeID string
+	var webhookURL, webhookSecret, agentSizeID, repo string
 	var secretStdin, disableWebhook bool
 	var (
 		displayName     string
@@ -398,7 +414,19 @@ func updateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a project",
-		Args:  cobra.ExactArgs(1),
+		Long: `Update only the fields you specify. Use --repo only when repository setup
+failed. Supply the same repository or a corrected name. The retry returns
+pending and keeps the original visibility and bootstrap options.`,
+		Example: `  loopctl projects update 1 --repo acme/daybreak`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("repo") {
+				return validateRepo(repo)
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if clearDefault && cmd.Flags().Changed("default-agent-id") {
@@ -424,6 +452,12 @@ func updateCmd() *cobra.Command {
 			ctx = apiclient.WithSensitiveValue(ctx, webhookSecret)
 
 			patch := map[string]any{}
+			if cmd.Flags().Changed("repo") {
+				if err := validateRepo(repo); err != nil {
+					return err
+				}
+				patch["repo"] = repo
+			}
 			if cmd.Flags().Changed("agent-size-id") {
 				switch {
 				case agentSizeID == "":
@@ -475,7 +509,7 @@ func updateCmd() *cobra.Command {
 
 			if len(patch) == 0 {
 				return clierror.New(clierror.CodeUsage, "no fields to update",
-					"provide at least one flag such as --pipeline-id or --display-name")
+					"provide at least one flag such as --repo, --pipeline-id or --display-name")
 			}
 
 			if ctxutil.GlobalFlagsFrom(ctx).DryRun {
@@ -509,6 +543,8 @@ func updateCmd() *cobra.Command {
 		},
 	}
 
+	cmd.SetFlagErrorFunc(repoFlagError)
+	cmd.Flags().StringVar(&repo, "repo", "", "Retry with the same or corrected org/name. "+repositoryHelp)
 	cmd.Flags().StringVar(&displayName, "display-name", "", "Human display name for the project")
 	cmd.Flags().StringVar(&webhookURL, "webhook-url", "", "Stage-change webhook destination URL")
 	cmd.Flags().StringVar(&webhookSecret, "webhook-signing-secret", "", "Webhook signing secret (never printed; prefer --webhook-signing-secret-stdin)")

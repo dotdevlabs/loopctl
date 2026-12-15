@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 0.2.25
+  version: 0.2.26
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
@@ -11362,7 +11362,7 @@ paths:
         input_constraints: []
     patch:
       operationId: patch-api-project
-      summary: Updates a project.
+      summary: Updates a project or retries its failed repository step.
       parameters:
       - name: id
         in: path
@@ -11379,6 +11379,17 @@ paths:
                 project:
                   type: object
                   properties:
+                    repo:
+                      type: string
+                      pattern: '^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+$'
+                      example: acme/storefront
+                      description: >-
+                        Optional GitHub repository in org/name form. Only accepted when
+                        repository_state is failed and the account's default environment
+                        has a configured GitHub credential. Send the same value to retry
+                        or a corrected value to change the target. The response shows
+                        pending while a background job retries with the original visibility,
+                        description and bootstrap options. Omit repo for a normal update.
                     webhook_url:
                       type: string
                       nullable: true
@@ -11494,7 +11505,10 @@ paths:
               schema:
                 "$ref": "#/components/schemas/JsonApiErrors"
         '422':
-          description: Validation failed, including unknown or malformed agent size IDs.
+          description: >-
+            Validation failed, including unknown or malformed agent size IDs.
+            Supplying repo when repository_state is pending, created or null,
+            a malformed repo or a missing GitHub credential rejects the entire update.
           content:
             application/vnd.api+json:
               schema:
@@ -11505,6 +11519,16 @@ paths:
           "$ref": "#/components/responses/BadRequest"
       x-loopcontrol-contract:
         scenarios:
+          repository_not_failed:
+            status: 422
+            setup: [authenticated]
+            media_type: application/vnd.api+json
+            body:
+              project:
+                repo: acme/storefront
+            assertions:
+            - pointer: /errors/0/status
+              equals: '422'
           agent_size_set:
             status: 200
             setup: [authenticated]

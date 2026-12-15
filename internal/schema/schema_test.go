@@ -12,8 +12,19 @@ import (
 )
 
 func TestProjectContractVersion(t *testing.T) {
-	if !bytes.Contains(fixtureData, []byte("\n  version: 0.2.25\n")) {
-		t.Fatal("expected API contract 0.2.25")
+	if !bytes.Contains(fixtureData, []byte("\n  version: 0.2.26\n")) {
+		t.Fatal("expected API contract 0.2.26")
+	}
+}
+
+func TestCheckRequest_ProjectRepoRetry(t *testing.T) {
+	endpoints, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPatch, "/api/projects/1", strings.NewReader(`{"project":{"repo":"acme/daybreak"}}`))
+	if violations := CheckRequest(req, endpoints); len(violations) != 0 {
+		t.Fatal(violations)
 	}
 }
 

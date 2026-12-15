@@ -96,7 +96,7 @@ func TestConformance_ProjectsUpdate(t *testing.T) {
 		gotContentType = r.Header.Get("Content-Type")
 		violations = schema.CheckRequest(r, endpoints)
 		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"19","attributes":{}}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"19","attributes":{"repository_state":"pending","repository_failure_reason":null}}}`)
 	}))
 	defer ts.Close()
 
@@ -105,7 +105,10 @@ func TestConformance_ProjectsUpdate(t *testing.T) {
 	cmd.SetContext(ctx)
 	cmd.SetOut(io.Discard)
 	_ = cmd.Flags().Set("pipeline-id", "9")
-	_ = cmd.RunE(cmd, []string{"19"})
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
+	if err := cmd.RunE(cmd, []string{"19"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(violations) != 0 {
 		t.Errorf("conformance violations for projects update: %v", violations)

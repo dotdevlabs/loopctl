@@ -31,6 +31,67 @@ func makeCtx(t *testing.T, serverURL, token string, jsonMode bool, out io.Writer
 	return ctx
 }
 
+func TestProjectsRepositoryOutput(t *testing.T) {
+	for _, args := range [][]string{
+		{"list"}, {"get", "1"},
+		{"create", "--name", "Alpha", "--platform-id", "3", "--repo", "acme/alpha"},
+		{"update", "1", "--display-name", "Alpha"},
+	} {
+		for _, tc := range []struct{ state, reason string }{
+			{"failed", "Permission denied"}, {"pending", ""}, {"created", ""}, {"", ""},
+		} {
+			t.Run(args[0]+"/"+tc.state, func(t *testing.T) {
+				attrs := map[string]any{"name": "Alpha", "repository_state": nil, "repository_failure_reason": nil}
+				if tc.state != "" {
+					attrs["repository_state"] = tc.state
+				}
+				if tc.reason != "" {
+					attrs["repository_failure_reason"] = tc.reason
+				}
+				var data any = map[string]any{"id": "1", "type": "projects", "attributes": attrs}
+				if args[0] == "list" {
+					data = []any{data}
+				}
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/vnd.api+json")
+					json.NewEncoder(w).Encode(map[string]any{"data": data})
+				}))
+				defer ts.Close()
+				for _, jsonMode := range []bool{false, true} {
+					var out bytes.Buffer
+					cmd := NewCmd()
+					cmd.SetArgs(args)
+					if err := cmd.ExecuteContext(makeCtx(t, ts.URL, "tok", jsonMode, &out)); err != nil {
+						t.Fatal(err)
+					}
+					if jsonMode {
+						var got map[string]any
+						if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+							t.Fatal(err)
+						}
+						resource := got
+						if args[0] == "list" {
+							resource = got["data"].([]any)[0].(map[string]any)
+						}
+						actual := resource["attributes"].(map[string]any)
+						for key, want := range attrs {
+							if v, ok := actual[key]; !ok || v != want {
+								t.Errorf("expected %s=%v in %s", key, want, out.String())
+							}
+						}
+						continue
+					}
+					got := strings.Join(strings.Fields(out.String()), " ")
+					want := strings.TrimSpace("1 Alpha " + tc.state + " " + tc.reason)
+					if !strings.Contains(got, "REPO_STATE REPO_FAILURE_REASON") || !strings.Contains(got, want) || strings.Contains(got, "null") {
+						t.Errorf("expected repository columns and %q, got %s", want, got)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestProjectsList(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/projects" {
@@ -141,6 +202,23 @@ func TestProjectsGet404(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("expected not-found message; got: %v", err)
+	}
+}
+
+func TestProjectsRepositoryHelp(t *testing.T) {
+	for _, verb := range []string{"create", "update"} {
+		var out bytes.Buffer
+		cmd := NewCmd()
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{verb, "--help"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"background after projects create returns", "projects get <id>", "pending, created or failed", "REPO_FAILURE_REASON", "projects update <id> --repo org/name"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s help missing %q", verb, want)
+			}
+		}
 	}
 }
 
@@ -592,6 +670,53 @@ func TestProjectsCreateBothPlatformFlagsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--platform") {
 		t.Errorf("expected --platform mention in error; got: %v", err)
+	}
+}
+
+func TestProjectsUpdateRepo(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != http.MethodPatch || r.URL.RequestURI() != "/api/projects/1" ||
+			strings.TrimSpace(string(body)) != `{"project":{"repo":"acme/daybreak"}}` {
+			t.Errorf("unexpected request: %s %s %s (%v)", r.Method, r.URL, body, err)
+		}
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		fmt.Fprint(w, `{"data":{"id":"1","type":"projects","attributes":{"repository_state":"pending"}}}`)
+	}))
+	defer ts.Close()
+	var out bytes.Buffer
+	cmd := updateCmd()
+	cmd.SetArgs([]string{"1", "--repo", "acme/daybreak"})
+	if err := cmd.ExecuteContext(makeCtx(t, ts.URL, "tok", false, &out)); err != nil || !strings.Contains(out.String(), "pending") {
+		t.Fatalf("retry: %v, output %s", err, out.String())
+	}
+}
+
+func TestProjectsUpdateRepoNoRequest(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request to %s", r.URL)
+	}))
+	defer ts.Close()
+	for _, dry := range []bool{false, true} {
+		for _, repo := range []string{"", "acme", "acme/", "/x", "a/b/c", "acme/..", "acme/.", "acme/daybreak"} {
+			if !dry && repo == "acme/daybreak" {
+				continue
+			}
+			var out bytes.Buffer
+			ctx := ctxutil.WithGlobalFlags(makeCtx(t, ts.URL, "tok", false, &out), ctxutil.GlobalFlags{DryRun: dry})
+			cmd := updateCmd()
+			cmd.SetOut(&out)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs([]string{"1", "--repo", repo})
+			err := cmd.ExecuteContext(ctx)
+			if repo == "acme/daybreak" {
+				if err != nil || out.String() != "dry-run: would PATCH /api/projects/1 map[repo:acme/daybreak]\n" {
+					t.Errorf("preview: %v %s", err, out.String())
+				}
+			} else if e, ok := err.(*clierror.CLIError); !ok || e.Code != clierror.CodeUsage || !strings.Contains(e.Error(), "org/name") || strings.Contains(out.String(), "would PATCH") {
+				t.Errorf("repo %q: expected usage error, got %v %s", repo, err, out.String())
+			}
+		}
 	}
 }
 
