@@ -732,22 +732,24 @@
       "attributes": {
         "http_method": "POST",
         "path": "/api/projects",
-        "description": "Creates a project. Pass create_new_repo=true at the top level to bootstrap a new GitHub repository instead of linking an existing one.",
+        "description": "Links an existing GitHub repository or creates a missing repository, private by default.",
         "authentication": "bearer_token",
-        "parameters": {
-          "query": [
-            {
-              "name": "create_new_repo",
-              "type": "boolean",
-              "required": false,
-              "description": "When true, creates a new GitHub repository instead of linking an existing one"
-            }
-          ]
-        },
+        "parameters": {},
         "request_body": {
           "content_type": "application/json",
           "nesting": "project",
-          "required": [],
+          "required": [
+            {
+              "name": "repo",
+              "type": "string",
+              "description": "GitHub repository in org/name form"
+            },
+            {
+              "name": "platform_id",
+              "type": "integer",
+              "description": "Platform profile"
+            }
+          ],
           "optional": [
             {
               "name": "display_name",
@@ -758,11 +760,6 @@
               "name": "name",
               "type": "string",
               "description": "Slug name (used in URLs)"
-            },
-            {
-              "name": "git_repo_url",
-              "type": "string",
-              "description": "GitHub repository URL"
             },
             {
               "name": "git_branch",
@@ -778,11 +775,6 @@
               "name": "container_image",
               "type": "string",
               "description": "Custom container image override"
-            },
-            {
-              "name": "platform_id",
-              "type": "integer",
-              "description": "Platform profile"
             },
             {
               "name": "pipeline_id",
@@ -803,6 +795,16 @@
               "name": "mcp_config",
               "type": "object",
               "description": "MCP configuration hash"
+            },
+            {
+              "name": "default_agent_id",
+              "type": "integer",
+              "description": "Default agent for the project"
+            },
+            {
+              "name": "port",
+              "type": "integer",
+              "description": "Project port"
             }
           ]
         },

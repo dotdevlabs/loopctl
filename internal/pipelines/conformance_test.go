@@ -170,7 +170,7 @@ func TestConformance_PipelinesUpdate_WithStages(t *testing.T) {
 // so unknown keys in a stage item trigger a conformance violation.
 func TestConformance_StageFieldsStrict(t *testing.T) {
 	endpoints := loadSchemaOrSkip(t)
-	body := `{"pipeline":{"name":"x","stages":[{"name":"plan","role":"planning","instructions":"i","arbitrary_key":"x"}]}}`
+	body := `{"pipeline":{"name":"x","kind":"feature","stages":[{"name":"plan","role":"planning","instructions":"i","arbitrary_key":"x"}]}}`
 	req, _ := http.NewRequest(http.MethodPost, "http://x/api/pipelines", strings.NewReader(body))
 	violations := schema.CheckRequest(req, endpoints)
 	if len(violations) == 0 {
@@ -238,7 +238,7 @@ func TestConformance_PipelinesCreate_AllFields(t *testing.T) {
 func TestConformance_CheckRequestStageParsing(t *testing.T) {
 	// Directly verify CheckRequest parses stages for schema validation
 	endpoints := loadSchemaOrSkip(t)
-	body := `{"pipeline":{"name":"x","stages":[{"name":"plan","role":"planning","instructions":"i"}]}}`
+	body := `{"pipeline":{"name":"x","kind":"feature","stages":[{"name":"plan","role":"planning","instructions":"i"}]}}`
 	req, _ := http.NewRequest(http.MethodPost, "http://x/api/pipelines", strings.NewReader(body))
 	violations := schema.CheckRequest(req, endpoints)
 	if len(violations) != 0 {

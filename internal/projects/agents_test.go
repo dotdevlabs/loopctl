@@ -150,7 +150,7 @@ func TestProjectsDefaultAgentUpdate422(t *testing.T) {
 }
 
 func TestProjectsDefaultAgentCreate(t *testing.T) {
-	for _, repo := range []string{"", "https://example.test/r.git"} {
+	for _, repo := range []string{"acme/new", "acme/existing"} {
 		var body, method string
 		ts := captureServer(t, 201, projectWithAgents, &body, &method)
 		var out bytes.Buffer
@@ -159,9 +159,7 @@ func TestProjectsDefaultAgentCreate(t *testing.T) {
 		_ = cmd.Flags().Set("name", "Proj")
 		_ = cmd.Flags().Set("platform-id", "3")
 		_ = cmd.Flags().Set("default-agent-id", "21")
-		if repo != "" {
-			_ = cmd.Flags().Set("repo", repo)
-		}
+		_ = cmd.Flags().Set("repo", repo)
 		if err := cmd.RunE(cmd, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -178,6 +176,7 @@ func TestProjectsCreateOmitsDefaultAgentWhenUnset(t *testing.T) {
 	var body, method string
 	ts := captureServer(t, 201, projectWithAgents, &body, &method)
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(makeCtx(t, ts.URL, "tok", false, io.Discard))
 	_ = cmd.Flags().Set("name", "Proj")
 	_ = cmd.Flags().Set("platform-id", "3")
@@ -193,6 +192,7 @@ func TestProjectsDefaultAgentCreate422(t *testing.T) {
 	var body, method string
 	ts := captureServer(t, 422, `{"errors":[{"status":"422","detail":"default agent is not available"}]}`, &body, &method)
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(makeCtx(t, ts.URL, "tok", false, io.Discard))
 	_ = cmd.Flags().Set("name", "Proj")
 	_ = cmd.Flags().Set("platform-id", "3")

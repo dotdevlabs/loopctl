@@ -8,9 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/dotdevlabs/ctlkit/pkg/airef"
+	"github.com/dotdevlabs/ctlkit/pkg/clierror"
 	"github.com/dotdevlabs/ctlkit/pkg/config"
 	"github.com/dotdevlabs/ctlkit/pkg/ctxutil"
 	"github.com/dotdevlabs/ctlkit/pkg/output"
@@ -141,207 +144,95 @@ func TestProjectsGet404(t *testing.T) {
 	}
 }
 
-func TestProjectsCreateNewRepo(t *testing.T) {
-	var gotBody map[string]any
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("unexpected method: %s", r.Method)
+func TestProjectsCreateHelpAndAI(t *testing.T) {
+	cmd := createCmd()
+	var help bytes.Buffer
+	cmd.SetOut(&help)
+	if err := cmd.Help(); err != nil {
+		t.Fatal(err)
+	}
+	var reference []byte
+	for _, sub := range airef.Build(NewCmd(), "loopctl", "test", nil).Commands {
+		if sub.Use == "create" {
+			var err error
+			reference, err = json.Marshal(sub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, flag := range sub.Flags {
+				if flag.Name == "repo" && !flag.Required {
+					t.Error("ai must mark repo required")
+				}
+			}
 		}
-		if r.URL.Path != "/api/projects" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
+	}
+	for _, doc := range []string{help.String(), string(reference)} {
+		for _, want := range []string{"--repo org/name", "links an existing repository", "private unless", "--public", "--repo acme/daybreak", "--repo acme/storefront"} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("missing %q in %s", want, doc)
+			}
 		}
-		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
-			t.Errorf("expected Content-Type application/json; got: %s", ct)
+	}
+}
+
+func TestProjectsCreateRequest(t *testing.T) {
+	for _, tc := range []struct {
+		repo  string
+		flags []string
+		want  string
+	}{
+		{"acme/daybreak", nil, `{"project":{"display_name":"Daybreak","repo":"acme/daybreak","platform_id":"3"}}`},
+		{"acme/new", []string{"--public", "--pipeline-id", "4", "--default-agent-id", "21"},
+			`{"new_repo_private":false,"project":{"display_name":"Daybreak","repo":"acme/new","platform_id":"3","pipeline_id":"4","default_agent_id":21}}`},
+		{"Org-2/Existing_v1.0", []string{"--slug", "custom", "--pipeline-id", "4", "--default-agent-id", "21"},
+			`{"project":{"name":"custom","display_name":"Daybreak","repo":"Org-2/Existing_v1.0","platform_id":"3","pipeline_id":"4","default_agent_id":21}}`},
+	} {
+		t.Run(tc.repo, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.RequestURI() != "/api/projects" || r.Header.Get("Content-Type") != "application/json" {
+					t.Errorf("unexpected request: %s %s %s", r.Method, r.URL, r.Header.Get("Content-Type"))
+				}
+				var got, want map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Error(err)
+				}
+				if err := json.Unmarshal([]byte(tc.want), &want); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("got %v, want %s", got, tc.want)
+				}
+				w.Header().Set("Content-Type", "application/vnd.api+json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = fmt.Fprint(w, projectWithAgents)
+			}))
+			defer ts.Close()
+			cmd := createCmd()
+			cmd.SetArgs(append([]string{"--name", "Daybreak", "--platform-id", "3", "--repo", tc.repo}, tc.flags...))
+			if err := cmd.ExecuteContext(makeCtx(t, ts.URL, "tok", false, io.Discard)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestProjectsCreateInvalidRepo(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("invalid repo triggered HTTP request to %s", r.URL)
+	}))
+	defer ts.Close()
+	for _, repo := range []string{"", "--repo", "https://github.com/a/b", "acme", "acme/a/b", "acme/.", "acme/..", "acme/ x", "-bad/name", "a_b/name", "acme/", "/name"} {
+		cmd := createCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		args := []string{"--name", "Daybreak", "--platform", "rails", "--pipeline", "standard"}
+		if repo == "--repo" {
+			args = append(args, "--repo")
+		} else if repo != "" {
+			args = append(args, "--repo", repo)
 		}
-		b, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(b, &gotBody)
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"p99","attributes":{"name":"newproj","platform_id":"pf2"}}}`)
-	}))
-	defer ts.Close()
-
-	var out bytes.Buffer
-	ctx := makeCtx(t, ts.URL, "tok", false, &out)
-
-	cmd := createCmd()
-	cmd.SetContext(ctx)
-	cmd.SetOut(&out)
-	_ = cmd.Flags().Set("name", "NewProj")
-	_ = cmd.Flags().Set("platform-id", "pf2")
-
-	if err := cmd.RunE(cmd, nil); err != nil {
-		t.Fatalf("create failed: %v", err)
-	}
-
-	// Top-level must only contain "project" — no create_new_repo, new_repo_name, organization, etc.
-	if _, ok := gotBody["create_new_repo"]; ok {
-		t.Error("body must not contain create_new_repo")
-	}
-	if _, ok := gotBody["new_repo_name"]; ok {
-		t.Error("body must not contain new_repo_name")
-	}
-	if _, ok := gotBody["organization"]; ok {
-		t.Error("body must not contain organization")
-	}
-	if _, ok := gotBody["organization_type"]; ok {
-		t.Error("body must not contain organization_type")
-	}
-	proj, _ := gotBody["project"].(map[string]any)
-	if proj == nil {
-		t.Fatal("expected project key in body")
-	}
-	if proj["display_name"] != "NewProj" {
-		t.Errorf("expected display_name=NewProj; got: %v", proj["display_name"])
-	}
-	if proj["name"] != "newproj" {
-		t.Errorf("expected project.name=newproj; got: %v", proj["name"])
-	}
-	if proj["platform_id"] != "pf2" {
-		t.Errorf("expected platform_id=pf2; got: %v", proj["platform_id"])
-	}
-	if !strings.Contains(out.String(), "p99") {
-		t.Errorf("expected created id in output; got: %s", out.String())
-	}
-}
-
-func TestProjectsCreateNewRepoWithPipelineID(t *testing.T) {
-	var gotBody map[string]any
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(b, &gotBody)
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"p100","attributes":{"name":"daybreak","platform_id":"pf1"}}}`)
-	}))
-	defer ts.Close()
-
-	var out bytes.Buffer
-	ctx := makeCtx(t, ts.URL, "tok", false, &out)
-
-	cmd := createCmd()
-	cmd.SetContext(ctx)
-	cmd.SetOut(&out)
-	_ = cmd.Flags().Set("name", "Daybreak")
-	_ = cmd.Flags().Set("platform-id", "pf1")
-	_ = cmd.Flags().Set("pipeline-id", "pipe42")
-
-	if err := cmd.RunE(cmd, nil); err != nil {
-		t.Fatalf("create failed: %v", err)
-	}
-
-	proj, _ := gotBody["project"].(map[string]any)
-	if proj == nil {
-		t.Fatal("expected project key in body")
-	}
-	if proj["pipeline_id"] != "pipe42" {
-		t.Errorf("expected pipeline_id=pipe42; got: %v", proj["pipeline_id"])
-	}
-}
-
-func TestProjectsCreateExistingRepo(t *testing.T) {
-	var gotBody map[string]any
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(b, &gotBody)
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"p88","attributes":{"name":"existing","platform_id":"pf3","git_repo_url":"https://github.com/dotdevlabs/existing"}}}`)
-	}))
-	defer ts.Close()
-
-	var out bytes.Buffer
-	ctx := makeCtx(t, ts.URL, "tok", false, &out)
-
-	cmd := createCmd()
-	cmd.SetContext(ctx)
-	cmd.SetOut(&out)
-	_ = cmd.Flags().Set("name", "Existing")
-	_ = cmd.Flags().Set("platform-id", "pf3")
-	_ = cmd.Flags().Set("repo", "https://github.com/dotdevlabs/existing")
-
-	if err := cmd.RunE(cmd, nil); err != nil {
-		t.Fatalf("create existing-repo failed: %v", err)
-	}
-
-	// Must NOT have create_new_repo.
-	if _, ok := gotBody["create_new_repo"]; ok {
-		t.Error("existing-repo path must not include create_new_repo key")
-	}
-	proj, _ := gotBody["project"].(map[string]any)
-	if proj == nil {
-		t.Fatal("expected project key in body")
-	}
-	if proj["display_name"] != "Existing" {
-		t.Errorf("expected display_name=Existing; got: %v", proj["display_name"])
-	}
-	if proj["git_repo_url"] != "https://github.com/dotdevlabs/existing" {
-		t.Errorf("expected git_repo_url; got: %v", proj["git_repo_url"])
-	}
-	if _, ok := proj["repo"]; ok {
-		t.Error("body must not contain project.repo; use git_repo_url")
-	}
-}
-
-func TestProjectsCreateSlugOverride(t *testing.T) {
-	var gotBody map[string]any
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(b, &gotBody)
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"p77","attributes":{"name":"daybreak-v2","platform_id":"pf1"}}}`)
-	}))
-	defer ts.Close()
-
-	var out bytes.Buffer
-	ctx := makeCtx(t, ts.URL, "tok", false, &out)
-
-	cmd := createCmd()
-	cmd.SetContext(ctx)
-	cmd.SetOut(&out)
-	_ = cmd.Flags().Set("name", "Daybreak")
-	_ = cmd.Flags().Set("platform-id", "pf1")
-	_ = cmd.Flags().Set("slug", "daybreak-v2")
-
-	if err := cmd.RunE(cmd, nil); err != nil {
-		t.Fatalf("create slug-override failed: %v", err)
-	}
-
-	proj, _ := gotBody["project"].(map[string]any)
-	if proj == nil {
-		t.Fatal("expected project key in body")
-	}
-	if proj["name"] != "daybreak-v2" {
-		t.Errorf("expected project.name=daybreak-v2; got: %v", proj["name"])
-	}
-}
-
-func TestProjectsCreateSlugDerivation(t *testing.T) {
-	var gotBody map[string]any
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(b, &gotBody)
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_, _ = fmt.Fprint(w, `{"data":{"type":"projects","id":"p55","attributes":{"name":"hello-world","platform_id":"pf1"}}}`)
-	}))
-	defer ts.Close()
-
-	var out bytes.Buffer
-	ctx := makeCtx(t, ts.URL, "tok", false, &out)
-
-	cmd := createCmd()
-	cmd.SetContext(ctx)
-	cmd.SetOut(&out)
-	_ = cmd.Flags().Set("name", "Hello World!")
-	_ = cmd.Flags().Set("platform-id", "pf1")
-
-	if err := cmd.RunE(cmd, nil); err != nil {
-		t.Fatalf("create slug-derivation failed: %v", err)
-	}
-
-	proj, _ := gotBody["project"].(map[string]any)
-	if proj == nil {
-		t.Fatal("expected project key in body")
-	}
-	if proj["name"] != "hello-world" {
-		t.Errorf("expected project.name=hello-world; got: %v", proj["name"])
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(makeCtx(t, ts.URL, "tok", false, io.Discard))
+		if e, ok := err.(*clierror.CLIError); !ok || e.Code != clierror.CodeUsage || !strings.Contains(e.Error(), "org/name") {
+			t.Errorf("repo %q: expected org/name usage error, got %v", repo, err)
+		}
 	}
 }
 
@@ -357,6 +248,7 @@ func TestProjectsCreateAPIError(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyProj")
@@ -383,6 +275,7 @@ func TestProjectsCreate422Message(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyProj")
@@ -412,6 +305,7 @@ func TestProjectsCreateDryRun(t *testing.T) {
 	ctx = ctxutil.WithActiveContext(ctx, &config.Context{BaseURL: ts.URL, Token: "tok"})
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "DryProj")
@@ -427,8 +321,8 @@ func TestProjectsCreateDryRun(t *testing.T) {
 	if !strings.Contains(got, "dry-run") {
 		t.Errorf("expected dry-run message; got: %s", got)
 	}
-	if !strings.Contains(got, "dryproj") {
-		t.Errorf("expected derived slug in dry-run message; got: %s", got)
+	if !strings.Contains(got, `"repo":"acme/daybreak"`) || strings.Contains(got, `"name":`) || strings.Contains(got, "new_repo_private") {
+		t.Errorf("unexpected default dry-run body: %s", got)
 	}
 }
 
@@ -447,11 +341,13 @@ func TestProjectsCreateDryRunRepo(t *testing.T) {
 	ctx = ctxutil.WithActiveContext(ctx, &config.Context{BaseURL: ts.URL, Token: "tok"})
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "ExistingProj")
 	_ = cmd.Flags().Set("platform-id", "pf3")
-	_ = cmd.Flags().Set("repo", "https://github.com/dotdevlabs/existing")
+	_ = cmd.Flags().Set("public", "true")
+	_ = cmd.Flags().Set("slug", "existing")
 
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatalf("create dry-run repo failed: %v", err)
@@ -460,7 +356,7 @@ func TestProjectsCreateDryRunRepo(t *testing.T) {
 		t.Error("dry-run should not make HTTP request")
 	}
 	got := out.String()
-	if !strings.Contains(got, "dry-run") {
+	if !strings.Contains(got, `"new_repo_private":false`) || !strings.Contains(got, `"name":"existing"`) {
 		t.Errorf("expected dry-run message; got: %s", got)
 	}
 }
@@ -496,39 +392,6 @@ func TestProjectsListVerbose(t *testing.T) {
 	}
 }
 
-func TestSlugFromName(t *testing.T) {
-	cases := []struct {
-		input   string
-		want    string
-		wantErr bool
-	}{
-		{"Daybreak", "daybreak", false},
-		{"My Project", "my-project", false},
-		{"Hello World!", "hello-world", false},
-		{"My_Project", "my-project", false},
-		{"123abc", "abc", false},
-		{"---", "", true},
-		{"123", "", true},
-	}
-
-	for _, tc := range cases {
-		got, err := slugFromName(tc.input)
-		if tc.wantErr {
-			if err == nil {
-				t.Errorf("slugFromName(%q): expected error, got %q", tc.input, got)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("slugFromName(%q): unexpected error: %v", tc.input, err)
-			continue
-		}
-		if got != tc.want {
-			t.Errorf("slugFromName(%q) = %q, want %q", tc.input, got, tc.want)
-		}
-	}
-}
-
 func TestProjectsCreateByPlatformName(t *testing.T) {
 	var gotBody map[string]any
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +420,7 @@ func TestProjectsCreateByPlatformName(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -594,6 +458,7 @@ func TestProjectsCreateByPlatformNameNotFound(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -635,6 +500,7 @@ func TestProjectsCreateByPipelineName(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -673,6 +539,7 @@ func TestProjectsCreateByPipelineNameNotFound(t *testing.T) {
 	ctx := makeCtx(t, ts.URL, "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -693,6 +560,7 @@ func TestProjectsCreateNoPlatformError(t *testing.T) {
 	ctx := makeCtx(t, "http://localhost", "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -711,6 +579,7 @@ func TestProjectsCreateBothPlatformFlagsError(t *testing.T) {
 	ctx := makeCtx(t, "http://localhost", "tok", false, &out)
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "MyApp")
@@ -1084,6 +953,7 @@ func TestProjectsCreateDryRunByPlatformName(t *testing.T) {
 	ctx = ctxutil.WithActiveContext(ctx, &config.Context{BaseURL: ts.URL, Token: "tok"})
 
 	cmd := createCmd()
+	_ = cmd.Flags().Set("repo", "acme/daybreak")
 	cmd.SetContext(ctx)
 	cmd.SetOut(&out)
 	_ = cmd.Flags().Set("name", "DryProj")

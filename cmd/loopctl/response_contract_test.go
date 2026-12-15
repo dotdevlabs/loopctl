@@ -148,7 +148,7 @@ func TestCommandResponseContracts(t *testing.T) {
 		oneResponse("pipelines stages update 1 2 --rework-allowed-positions=", "PATCH", "/api/pipelines/:pipeline_id/stages/:id"),
 		oneResponse("projects list", "GET", projects),
 		oneResponse("projects get 1", "GET", projects+"/:id"),
-		{"projects create --name New --platform platform --pipeline pipeline", []responseStep{
+		{"projects create --name New --platform platform --pipeline pipeline --repo acme/new", []responseStep{
 			responseWith("GET", "/api/platforms", map[string]any{"/data/0/attributes/name": "platform"}),
 			responseWith("GET", "/api/pipelines", map[string]any{"/data/0/attributes/name": "pipeline"}),
 			response("POST", projects),

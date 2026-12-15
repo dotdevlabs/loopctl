@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dotdevlabs/ctlkit/pkg/airef"
+	"github.com/dotdevlabs/ctlkit/pkg/clierror"
 	"github.com/dotdevlabs/ctlkit/pkg/ctxutil"
 	"github.com/dotdevlabs/ctlkit/pkg/root"
 	"github.com/dotdevlabs/ctlkit/pkg/version"
@@ -81,6 +82,9 @@ func main() {
 
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if e, ok := err.(*clierror.CLIError); ok && e.Code == clierror.CodeUsage {
+			os.Exit(e.ExitCode())
+		}
 		os.Exit(1)
 	}
 }

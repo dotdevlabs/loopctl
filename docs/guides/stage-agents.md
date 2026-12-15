@@ -23,7 +23,7 @@ loopctl projects stage-agents clear <project-id> implementing
 ## Default agent of a project
 
 ```bash
-loopctl projects create --name "Daybreak" --platform rails --default-agent-id <agent-id>
+loopctl projects create --name "Daybreak" --platform rails --repo acme/daybreak --default-agent-id <agent-id>
 loopctl projects update <project-id> --default-agent-id <agent-id>
 loopctl projects update <project-id> --clear-default-agent
 ```
