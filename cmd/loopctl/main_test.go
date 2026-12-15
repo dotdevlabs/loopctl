@@ -116,6 +116,15 @@ func TestCommentsCreateHelp(t *testing.T) {
 	}
 }
 
+func checkRepositoryGuide(t *testing.T, doc string) {
+	t.Helper()
+	for _, want := range []string{"background after projects create returns", "REPO_STATE", "projects get <id>", "pending, created or failed", "REPO_FAILURE_REASON", "projects update <id> --repo org/name"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("project repository guidance missing %q", want)
+		}
+	}
+}
+
 func TestAIJSON(t *testing.T) {
 	dec := json.NewDecoder(strings.NewReader(runAI(t, "ai", "--json")))
 	dec.DisallowUnknownFields()
@@ -161,6 +170,19 @@ func TestAIJSON(t *testing.T) {
 	projectsRef := findCommand(ref.Commands, "projects")
 	if projectsRef == nil {
 		t.Fatal("projects command missing")
+	}
+	for _, verb := range []string{"create", "update"} {
+		sub := findCommand(projectsRef.Subcommands, verb)
+		if sub == nil {
+			t.Fatalf("projects %s missing", verb)
+		}
+		var usage string
+		for _, flag := range sub.Flags {
+			if flag.Name == "repo" {
+				usage = flag.Usage
+			}
+		}
+		checkRepositoryGuide(t, usage)
 	}
 	projectStageAgents := findCommand(projectsRef.Subcommands, "stage-agents")
 	if projectStageAgents == nil {
@@ -244,6 +266,11 @@ func TestAIMarkdown(t *testing.T) {
 	}
 	_, projectsSection, _ := strings.Cut(got, "\n## projects\n")
 	projectsSection, _, _ = strings.Cut(projectsSection, "\n## ")
+	for _, heading := range []string{"### create\n", "### update <id>\n"} {
+		_, section, _ := strings.Cut(projectsSection, heading)
+		section, _, _ = strings.Cut(section, "\n### ")
+		checkRepositoryGuide(t, section)
+	}
 	for _, want := range []string{"### resolved-agents <project-id>\n", "### stage-agents\n", "#### set <project-id> <stage> <agent-id>\n"} {
 		if !strings.Contains(projectsSection, want) {
 			t.Errorf("projects section missing %q in Markdown reference", want)

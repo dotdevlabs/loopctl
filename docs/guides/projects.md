@@ -67,6 +67,12 @@ which is also available through task reads.
 
 Supply `--repo org/name`. LoopControl links the repository if it exists and creates it otherwise. New repositories are private unless you use `--public`. Use `--slug` to override the project slug derived from the display name.
 
+Repository setup continues in the background after `projects create` returns. Run `loopctl projects get <id>` to check `REPO_STATE`. While the job runs it shows `pending`. A successful link or creation shows `created`.
+
+If the state is `failed`, read `REPO_FAILURE_REASON` and fix the problem. Check that the account's default environment has a GitHub credential. Run `loopctl projects update <id> --repo org/name` with the same or corrected repository, then check again with `projects get`. Only failed steps accept `--repo` on update.
+
+The `list`, `get`, `create` and `update` commands all show these columns. Missing values are blank. In `--json` output, look for the nullable attributes `repository_state` and `repository_failure_reason`.
+
 ```bash
 # Create a new public repository
 loopctl projects create --name Daybreak --platform rails --repo acme/daybreak --public

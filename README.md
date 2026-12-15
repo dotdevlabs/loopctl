@@ -104,6 +104,8 @@ The output includes `webhook_url` (null when disabled) and
 
 Pass `--repo org/name` to select a GitHub repository. LoopControl links an existing repository or creates a missing one. New repositories are private unless you pass `--public`. Existing repositories keep their visibility.
 
+Repository setup continues in the background after `projects create` returns. Run `loopctl projects get <id>` to check `REPO_STATE`. It starts as `pending` and changes to `created` on success. If it shows `failed`, read `REPO_FAILURE_REASON`, correct the problem and run `loopctl projects update <id> --repo org/name`. Check again with `projects get` after the retry.
+
 Select the platform and pipeline by **name** (recommended) or by numeric **ID**. Use `loopctl platforms list` and `loopctl pipelines list` to discover available values.
 
 ```bash
@@ -148,7 +150,12 @@ If a named platform or pipeline is not found, the command fails with a clear err
 
 Update an existing project's attributes. Only the flags you provide are changed — unset flags are not sent to the API and will not clobber server state.
 
+Only a failed repository step can be retried. Use the same target or correct the owner or repository name. The account's default environment needs a GitHub credential. The retry returns `pending` and preserves the original visibility, description and bootstrap options.
+
 ```bash
+# Retry a failed repository step
+loopctl projects update <id> --repo acme/daybreak
+
 # Bind a pipeline to a project
 loopctl projects update <id> --pipeline-id <pipeline-id>
 
@@ -166,6 +173,7 @@ loopctl projects update <id> --pipeline-id 9 --dry-run
 
 | Flag | Type | Description |
 |------|------|-------------|
+| `--repo` | string | Retry a failed repository step with `org/name`, sent as `project.repo` |
 | `--display-name` | string | Human-readable display name |
 | `--git-branch` | string | Git branch to track |
 | `--environment-id` | int | Environment numeric ID |
@@ -182,7 +190,7 @@ loopctl projects update <id> --pipeline-id 9 --dry-run
 | `--webhook-signing-secret-stdin` | bool | Read the signing secret from standard input |
 | `--disable-webhook` | bool | Disable the webhook |
 
-At least one flag must be provided. Output columns on success: `ID`, `NAME`, `PLATFORM`, `REPO`, `DEFAULT_AGENT`, `FALLBACK_AGENT` (the agent ids, blank when none). `projects list`, `projects get` and `projects create` show the same two columns. Use `--json` for the full resource.
+Provide at least one flag. The `list`, `get`, `create` and `update` commands show `ID`, `NAME`, `PLATFORM`, `REPO`, `REPO_STATE`, `REPO_FAILURE_REASON`, `DEFAULT_AGENT` and `FALLBACK_AGENT`. Missing values appear blank. With `--json`, the project attributes include `repository_state` and `repository_failure_reason`, each `null` when unavailable.
 
 **API:** `PATCH /api/projects/:id`
 

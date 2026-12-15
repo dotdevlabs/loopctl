@@ -146,13 +146,20 @@ func TestCommandResponseContracts(t *testing.T) {
 		}, ""},
 		oneResponse("pipelines stages update 1 2 --rework-allowed-positions=1,2", "PATCH", "/api/pipelines/:pipeline_id/stages/:id"),
 		oneResponse("pipelines stages update 1 2 --rework-allowed-positions=", "PATCH", "/api/pipelines/:pipeline_id/stages/:id"),
-		oneResponse("projects list", "GET", projects),
-		oneResponse("projects get 1", "GET", projects+"/:id"),
+		{"projects list", []responseStep{responseWith("GET", projects, map[string]any{
+			"/data/0/attributes/repository_state": "created", "/data/0/attributes/repository_failure_reason": nil,
+		})}, ""},
+		{"projects get 1", []responseStep{responseWith("GET", projects+"/:id", map[string]any{
+			"/data/attributes/repository_state": "failed", "/data/attributes/repository_failure_reason": "Unknown owner",
+		})}, ""},
 		{"projects create --name New --platform platform --pipeline pipeline --repo acme/new", []responseStep{
 			responseWith("GET", "/api/platforms", map[string]any{"/data/0/attributes/name": "platform"}),
 			responseWith("GET", "/api/pipelines", map[string]any{"/data/0/attributes/name": "pipeline"}),
-			response("POST", projects),
+			responseWith("POST", projects, map[string]any{"/data/attributes/repository_state": "pending", "/data/attributes/repository_failure_reason": nil}),
 		}, ""},
+		{"projects update 1 --repo acme/daybreak", []responseStep{responseWith("PATCH", projects+"/:id", map[string]any{
+			"/data/attributes/repository_state": "pending", "/data/attributes/repository_failure_reason": nil,
+		})}, `"repository_state": "pending"`},
 		{"projects update 1 --agent-size-id 4", []responseStep{responseWith("PATCH", projects+"/:id", map[string]any{"/data/relationships/agent_size/data/id": "4"})}, `"agent_sizes"`},
 		{"projects update 1 --agent-size-id=", []responseStep{responseWith("PATCH", projects+"/:id", map[string]any{"/data/relationships/agent_size/data": nil})}, `"data": null`},
 		oneResponse("projects update 1 --display-name New", "PATCH", projects+"/:id"),
