@@ -102,25 +102,24 @@ The output includes `webhook_url` (null when disabled) and
 
 #### projects create
 
-Create a new project. By default, bootstraps a brand-new GitHub repository. Pass `--repo` to link an existing repository instead.
+Pass `--repo org/name` to select a GitHub repository. LoopControl links an existing repository or creates a missing one. New repositories are private unless you pass `--public`. Existing repositories keep their visibility.
 
 Select the platform and pipeline by **name** (recommended) or by numeric **ID**. Use `loopctl platforms list` and `loopctl pipelines list` to discover available values.
 
 ```bash
-# Bootstrap a new repo by platform name
-loopctl projects create --name "Daybreak" --platform rails
+# Create a new private repository
+loopctl projects create --name "Daybreak" --platform rails --repo acme/daybreak
 
-# Bootstrap with explicit pipeline name and slug override
-loopctl projects create --name "Daybreak" --platform rails \
-  --pipeline "Autonomous Feature" --slug daybreak-v2
+# Create a new public repository with a pipeline and a custom project slug
+loopctl projects create --name "Sunrise" --platform rails --repo acme/sunrise \
+  --public --pipeline "Autonomous Feature" --slug sunrise-v2
 
-# Use numeric IDs directly (backward-compatible)
-loopctl projects create --name "Daybreak" --platform-id <platform-id> \
-  --pipeline-id <pipeline-id>
+# Link an existing repository
+loopctl projects create --name "Storefront" --platform rails --repo acme/storefront
 
-# Link to an existing repository
-loopctl projects create --name "Daybreak" --platform rails \
-  --repo https://github.com/org/repo
+# Select a platform and pipeline by ID
+loopctl projects create --name "Daybreak" --repo acme/daybreak \
+  --platform-id <platform-id> --pipeline-id <pipeline-id>
 ```
 
 **Flags:**
@@ -132,13 +131,14 @@ loopctl projects create --name "Daybreak" --platform rails \
 | `--platform-id` | yes* | | Platform numeric ID (alternative to `--platform`) |
 | `--pipeline` | no | | Pipeline name (resolved to ID automatically; alternative to `--pipeline-id`) |
 | `--pipeline-id` | no | | Pipeline numeric ID (alternative to `--pipeline`) |
-| `--slug` | no | derived from `--name` | Repo slug override (lowercase letters/digits/hyphens, must start with a letter) |
-| `--repo` | no | | Existing repository URL; triggers existing-repo path instead of bootstrap |
+| `--slug` | no | derived by the API | Project slug sent as `project.name` |
+| `--repo` | yes | | GitHub repository in `org/name` form, sent as `project.repo` |
+| `--public` | no | false | Create a missing repository as public |
 | `--default-agent-id` | no | | Numeric ID of the default agent of the project; sent only when given |
 
 \* Exactly one of `--platform` or `--platform-id` is required. Specifying both is an error.
 
-The slug is automatically derived from `--name`: lowercased, spaces/underscores converted to hyphens, non-alphanumeric characters stripped, leading digits/hyphens removed. Use `--slug` to override.
+The API derives the project slug from `--name` when `--slug` is omitted. The slug does not change the GitHub repository name.
 
 If a named platform or pipeline is not found, the command fails with a clear error and creates nothing.
 
@@ -1654,7 +1654,7 @@ loopctl pipelines create --name "My Workflow" \
   --stages '[{"name":"plan","role":"planning","instructions":"Plan the work."},{"name":"implement","role":"implementing","instructions":"Implement the plan."}]'
 
 # Use the new pipeline when creating a project
-loopctl projects create --name "Daybreak" --platform rails --pipeline "My Workflow"
+loopctl projects create --name "Daybreak" --platform rails --repo acme/daybreak --pipeline "My Workflow"
 ```
 
 ### Manage pipeline stages with the full attribute set
@@ -1737,8 +1737,8 @@ A dependent task is held until every dependency reaches a completed state. Repea
 ### Preview a write without making API calls
 
 ```bash
-loopctl projects create --name "Daybreak" --platform rails --dry-run
-loopctl projects create --name "Daybreak" --platform-id "pf1" --dry-run
+loopctl projects create --name "Daybreak" --platform rails --repo acme/daybreak --dry-run
+loopctl projects create --name "Daybreak" --platform-id "pf1" --repo acme/daybreak --dry-run
 loopctl tasks create --project-id p1 --kind bug --title "Fix it" --description "..." --dry-run
 loopctl pipelines create --name "My Workflow" --dry-run
 loopctl pipelines update <id> --name "Renamed" --dry-run

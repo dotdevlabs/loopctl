@@ -63,10 +63,22 @@ rotation.
 Webhook messages carry the task's [stage version](tasks.md#stage-versions),
 which is also available through task reads.
 
+## Create a project
+
+Supply `--repo org/name`. LoopControl links the repository if it exists and creates it otherwise. New repositories are private unless you use `--public`. Use `--slug` to override the project slug derived from the display name.
+
+```bash
+# Create a new public repository
+loopctl projects create --name Daybreak --platform rails --repo acme/daybreak --public
+
+# Link an existing repository
+loopctl projects create --name Storefront --platform rails --repo acme/storefront
+```
+
 ## Set the default agent
 
 ```bash
-loopctl projects create --name "Daybreak" --platform rails --default-agent-id <agent-id>
+loopctl projects create --name "Daybreak" --platform rails --repo acme/daybreak --default-agent-id <agent-id>
 loopctl projects update <id> --default-agent-id <agent-id>
 loopctl projects update <id> --clear-default-agent
 ```

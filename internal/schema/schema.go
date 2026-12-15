@@ -23,10 +23,11 @@ var fixtureData []byte
 
 // Field describes a single field in a request body.
 type Field struct {
-	Name        string  `json:"name"`
-	Type        string  `json:"type"`
-	Description string  `json:"description"`
-	ItemFields  []Field `json:"item_fields,omitempty"`
+	Name        string       `json:"name"`
+	Type        string       `json:"type"`
+	Description string       `json:"description"`
+	ItemFields  []Field      `json:"item_fields,omitempty"`
+	Object      *RequestBody `json:"object,omitempty"`
 }
 
 // RequestBody describes the expected request body for an endpoint.
@@ -248,6 +249,10 @@ func extractFields(schema oaSchema, result *RequestBody) {
 			Name: fieldName,
 			Type: fieldSchema.Type,
 		}
+		if fieldSchema.Type == "object" && len(fieldSchema.Properties) > 0 {
+			f.Object = &RequestBody{}
+			extractFields(fieldSchema, f.Object)
+		}
 		// For array fields: only populate ItemFields when the spec defines item properties.
 		if fieldSchema.Type == "array" && fieldSchema.Items != nil && len(fieldSchema.Items.Properties) > 0 {
 			for itemName := range fieldSchema.Items.Properties {
@@ -338,7 +343,7 @@ func CheckRequest(r *http.Request, endpoints []EndpointAttrs) []string {
 	}
 
 	if len(bodyBytes) == 0 {
-		if ep.RequestBody != nil && len(ep.RequestBody.Required) > 0 {
+		if ep.RequestBody != nil && (len(ep.RequestBody.Required) > 0 || ep.RequestBody.Nesting != "") {
 			return []string{fmt.Sprintf("required body missing for %s %s", r.Method, path)}
 		}
 		return nil
@@ -378,20 +383,35 @@ func CheckRequest(r *http.Request, endpoints []EndpointAttrs) []string {
 		toCheck = topLevel
 	}
 
+	return checkFields(ep.RequestBody, toCheck, r.Method+" "+path)
+}
+
+func checkFields(body *RequestBody, toCheck map[string]json.RawMessage, location string) []string {
+	var violations []string
 	fieldMeta := make(map[string]Field)
-	for _, f := range ep.RequestBody.Required {
+	for _, f := range body.Required {
+		if _, ok := toCheck[f.Name]; !ok {
+			violations = append(violations, fmt.Sprintf("required field %q missing in %s", f.Name, location))
+		}
 		fieldMeta[f.Name] = f
 	}
-	for _, f := range ep.RequestBody.Optional {
+	for _, f := range body.Optional {
 		fieldMeta[f.Name] = f
 	}
 
-	var violations []string
 	for field, rawVal := range toCheck {
 		meta, ok := fieldMeta[field]
 		if !ok {
-			violations = append(violations, fmt.Sprintf("field %q not in schema for %s %s", field, r.Method, path))
+			violations = append(violations, fmt.Sprintf("field %q not in schema for %s", field, location))
 			continue
+		}
+		if meta.Object != nil {
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(rawVal, &nested); err != nil || nested == nil {
+				violations = append(violations, fmt.Sprintf("field %q is not a JSON object", field))
+				continue
+			}
+			violations = append(violations, checkFields(meta.Object, nested, location+"."+field)...)
 		}
 		// For array fields with item_fields defined, validate each item's keys.
 		if meta.Type == "array" && len(meta.ItemFields) > 0 {

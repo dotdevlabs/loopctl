@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: LoopControl API
-  version: 0.2.24
+  version: 0.2.25
   description: API for managing containerized agent environments on a Kubernetes cluster.
 servers:
 - url: "/"
@@ -2147,6 +2147,16 @@ components:
           type: string
         git_repo_url:
           type: string
+          nullable: true
+        repository_state:
+          type: string
+          nullable: true
+          enum: [pending, created, failed, null]
+          description: Pending until the job links or creates the repository. Null for projects without a repository creation record.
+        repository_failure_reason:
+          type: string
+          nullable: true
+          description: Explains a failed job, including an unknown owner, insufficient owner access, a rejected credential or an unreachable GitHub service.
         git_branch:
           type: string
         default_branch:
@@ -2181,6 +2191,8 @@ components:
       - default_branch
       - port
       - bootstrapping
+      - repository_state
+      - repository_failure_reason
       - pipeline_name
       - active_tasks_count
       - tasks_completed_today
@@ -3755,6 +3767,9 @@ components:
             null when unavailable.
         reached_limit_type: *11
         diagnostic: *13
+        credential_revision:
+          type: string
+          description: Mounted revision used for a preflight authentication failure.
         observation_id:
           type: string
           format: uuid
@@ -4126,6 +4141,7 @@ paths:
             status: 400
             setup: [unauthenticated]
             request_media_type: application/json
+            enforced_by: validation
             omit_body_field: grant_type
             body:
               refresh_token: invalid
@@ -4133,6 +4149,7 @@ paths:
             status: 401
             setup: [unauthenticated]
             request_media_type: application/json
+            enforced_by: validation
             omit_body_field: refresh_token
             body:
               grant_type: refresh_token
@@ -4158,10 +4175,11 @@ paths:
                 credential_set_id: {type: integer}
                 revision: {type: string}
                 refresh: {type: boolean}
+                wait_for_refresh: {type: boolean, description: Defer preflight reauthorization while a refresh of the current projection is running.}
       responses:
         '202': {description: Authorized acknowledgement without a response body.}
         '409': {description: Failed credential revision; task blocked without a response body.}
-        '412': {description: Stale projection; wait for a current Secret revision without consuming credentials.}
+        '412': {description: Stale projection or refresh in progress; wait for a current Secret revision without consuming credentials.}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4169,9 +4187,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
       x-loopcontrol-contract:
-        input_constraints:
-        - {field: '', operation: require, arguments: [':credential_set_id']}
-        - {field: '', operation: require, arguments: [':revision']}
+        input_constraints: []
         scenarios:
           success:
             status: 202
@@ -4254,8 +4270,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
       x-loopcontrol-contract:
-        input_constraints:
-        - {field: '', operation: require, arguments: [':credential_set_id']}
+        input_constraints: []
         scenarios:
           success:
             status: 202
@@ -4863,11 +4878,7 @@ paths:
                 fixture:
                   resource: agent_session
             authentication: browserSession
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":agent_session_id"
+        input_constraints: []
   "/api/containers/{container_id}/provider_capacity_snapshots":
     post:
       operationId: post-api-container-provider-capacity-snapshot
@@ -5045,11 +5056,7 @@ paths:
                   identity: codex_executor
               container_id: '0'
             body: *15
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'provider_capacity_snapshot: [ :observation_id, :status, :source, :phase, :agent_session_id, :observed_at, :bucket_id, :used_percent, :resets_at, :reached_limit_type, :diagnostic ]'
+        input_constraints: []
   "/api/credential_sets":
     get:
       operationId: get-api-credential-sets
@@ -5295,11 +5302,7 @@ paths:
               reason: completed
             media_type: application/vnd.api+json
             authentication: browserSession
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":state"
+        input_constraints: []
     parameters:
     - name: id
       in: path
@@ -6033,11 +6036,7 @@ paths:
             - login_state
             request_media_type: application/vnd.api+json
             response_media_type: application/vnd.api+json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'data: {}'
+        input_constraints: []
   "/api/credential_device_authorizations/{credential_device_authorization_id}/authorization_code":
     post:
       operationId: post-api-credential-device-authorization-authorization-code
@@ -6162,9 +6161,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
       x-loopcontrol-contract:
-        input_constraints:
-        - {field: '', operation: require, arguments: [':credential_set_id']}
-        - {field: '', operation: require, arguments: [':login_state']}
+        input_constraints: []
         scenarios:
           changed:
             status: 202
@@ -6300,11 +6297,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
       x-loopcontrol-contract:
-        input_constraints:
-        - {field: '', operation: require, arguments: [':credential_set_id']}
-        - {field: '', operation: require, arguments: [':login_id']}
-        - {field: '', operation: require, arguments: [':base_revision']}
-        - {field: '', operation: require, arguments: [':login_state']}
+        input_constraints: []
         scenarios:
           changed:
             status: 202
@@ -6596,6 +6589,7 @@ paths:
             body:
               registration:
                 email_address: contract-api@example.test
+            enforced_by: validation
             omit_body_field:
             - registration
             - email_address
@@ -6611,11 +6605,7 @@ paths:
                 email_address: contract-api@example.test
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'registration: [ :email_address, :api_token_name, :account_name ]'
+        input_constraints: []
   "/api/agents":
     get:
       operationId: get-api-agents
@@ -7100,11 +7090,7 @@ paths:
             body:
               agent:
                 launch_command: contract-agent --run
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'agent: [ :name, :description, :launch_command, :install_command, :rate_limit_rpm, :rate_limit_tpm ]'
+        input_constraints: []
   "/api/balance_credits":
     post:
       operationId: post-api-balance-credits
@@ -7297,11 +7283,7 @@ paths:
                 minutes: 60
                 bucket: topup
                 description: contract credit
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'balance_credit: [ :minutes, :bucket, :description ]'
+        input_constraints: []
   "/api/agent_sizes":
     get:
       operationId: get-api-agent-sizes
@@ -8118,6 +8100,7 @@ paths:
             body:
               task_kind:
                 name: contract-name
+            enforced_by: validation
             omit_body_field:
             - task_kind
             - name
@@ -8133,11 +8116,7 @@ paths:
                 name: contract-name
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'task_kind: [ :name, :create_pull_request ]'
+        input_constraints: []
   "/api/task_kinds/{id}":
     patch:
       operationId: patch-api-task-kind
@@ -8149,10 +8128,12 @@ paths:
         schema:
           type: integer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [task_kind]
               properties:
                 task_kind:
                   type: object
@@ -8280,11 +8261,7 @@ paths:
             body:
               task_kind:
                 name: contract-updated-name
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'task_kind: [ :name, :create_pull_request ]'
+        input_constraints: []
   "/api/pipelines":
     get:
       operationId: get-api-pipelines
@@ -8972,12 +8949,15 @@ paths:
             assertions:
             - pointer: /errors/0/status
               equals: '422'
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, when]
           failure_condition_missing_action:
             <<: *post-api-pipelines-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, action]
           failure_condition_missing_reason:
             <<: *post-api-pipelines-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, reason]
           success:
             status: 201
@@ -9150,6 +9130,7 @@ paths:
               pipeline:
                 name: contract-name
                 kind: release
+            enforced_by: validation
             omit_body_field:
             - pipeline
             - name
@@ -9164,6 +9145,7 @@ paths:
               pipeline:
                 name: contract-name
                 kind: release
+            enforced_by: validation
             omit_body_field:
             - pipeline
             - kind
@@ -9180,11 +9162,7 @@ paths:
                 kind: release
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":pipeline"
+        input_constraints: []
   "/api/pipelines/{id}":
     get:
       operationId: get-api-pipeline
@@ -9775,12 +9753,15 @@ paths:
             assertions:
             - pointer: /errors/0/status
               equals: '422'
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, when]
           failure_condition_missing_action:
             <<: *patch-api-pipeline-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, action]
           failure_condition_missing_reason:
             <<: *patch-api-pipeline-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline, stages, 0, failure_conditions, 0, reason]
           success:
             status: 200
@@ -10032,11 +10013,7 @@ paths:
                 stages:
                 - name: New Stage
                   instructions: Do new thing.
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":pipeline"
+        input_constraints: []
   "/api/pipelines/{pipeline_id}/clone":
     post:
       operationId: post-api-pipeline-clone
@@ -10263,12 +10240,15 @@ paths:
             assertions:
             - pointer: /errors/0/status
               equals: '422'
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, when]
           failure_condition_missing_action:
             <<: *post-api-pipeline-stage-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, action]
           failure_condition_missing_reason:
             <<: *post-api-pipeline-stage-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, reason]
           success:
             status: 201
@@ -10344,11 +10324,7 @@ paths:
                 stage_type: reviewed
             omit_body_field: pipeline_stage
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":pipeline_stage"
+        input_constraints: []
   "/api/pipelines/{pipeline_id}/stages/{id}":
     patch:
       operationId: patch-api-pipeline-stage
@@ -10450,12 +10426,15 @@ paths:
             assertions:
             - pointer: /errors/0/status
               equals: '422'
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, when]
           failure_condition_missing_action:
             <<: *patch-api-pipeline-stage-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, action]
           failure_condition_missing_reason:
             <<: *patch-api-pipeline-stage-missing-rule-member
+            enforced_by: validation
             omit_body_field: [pipeline_stage, failure_conditions, 0, reason]
           success:
             status: 200
@@ -10636,11 +10615,7 @@ paths:
                 gate: automated
             omit_body_field: pipeline_stage
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":pipeline_stage"
+        input_constraints: []
   "/api/projects":
     get:
       operationId: get-api-projects
@@ -10875,22 +10850,36 @@ paths:
         input_constraints: []
     post:
       operationId: post-api-projects
-      summary: Creates a project.
+      summary: Creates a project and queues a job to link or create its GitHub repository.
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [project]
               properties:
                 project:
                   type: object
+                  required: [repo, platform_id]
                   properties:
                     display_name:
                       type: string
+                      description: Defaults to the repository name.
                     name:
                       type: string
-                    git_repo_url:
+                      description: Unique project slug derived from display_name when omitted. Use 2 to 63 lowercase letters, digits or hyphens, starting with a letter.
+                    repo:
                       type: string
+                      pattern: '^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+$'
+                      example: acme/storefront
+                      description: >-
+                        GitHub repository in org/name form. The account's default environment
+                        must have a configured GitHub credential. The 201 response has repository_state pending.
+                        A background job links an existing repository using its default branch.
+                        If it does not exist, the job identifies the user or organization, creates
+                        the repository (private unless new_repo_private is false), then starts bootstrap.
+                        Read the project to check repository_state and repository_failure_reason.
                     git_branch:
                       type: string
                     environment_id:
@@ -10899,6 +10888,7 @@ paths:
                       type: string
                     platform_id:
                       type: integer
+                      description: ID of a built-in platform or one belonging to this account.
                     pipeline_id:
                       type: integer
                     failure_policy:
@@ -10919,16 +10909,11 @@ paths:
                   x-loopcontrol-open-reason: ignored_inputs
                   x-loopcontrol-input-policy: Unknown keys are discarded by Rails
                     strong parameters; consumed keys remain checked independently.
-                new_repo_name:
-                  type: string
                 new_repo_description:
-                  type: string
-                organization:
-                  type: string
-                organization_type:
                   type: string
                 new_repo_private:
                   type: boolean
+                  default: true
                 custom_profile_fields:
                   type: object
                   additionalProperties: true
@@ -11066,7 +11051,7 @@ paths:
                     additionalProperties: false
                 additionalProperties: false
         '422':
-          description: Validation failed
+          description: Missing or malformed repo, missing platform_id, missing configured GitHub credential, or invalid project.
           content:
             application/vnd.api+json:
               schema:
@@ -11084,20 +11069,19 @@ paths:
           scalar_project:
             status: 400
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project: contract
           success:
             status: 201
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project:
                 display_name: contract-display_name
-                name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11112,7 +11096,7 @@ paths:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: invalid
+                repo: invalid
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11126,45 +11110,74 @@ paths:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
                     resource: platform
                     identity: contract
-          bootstrap_invalid:
-            status: 422
-            setup:
-            - authenticated
+          new_repository:
+            status: 201
+            setup: [project_new]
+            media_type: application/vnd.api+json
             body:
               project:
-                display_name: Contract bootstrap
-                platform_id: 1
+                repo: contract/new-store
+                display_name: Contract storefront
+                platform_id: {fixture: {resource: platform, identity: contract}}
                 port: 3000
-              new_repo_name: ''
+              new_repo_description: Storefront
               rails_options:
                 api: 'true'
-                css: tailwind
-                database: postgresql
-                skip_hotwire: 'false'
-                skip_test: 'false'
-                skip_system_test: 'false'
-                skip_javascript: 'false'
-              shopify_options:
-                app_name: contract
-                template: remix
-                package_manager: npm
-              custom_profile_fields: {}
+          missing_project:
+            status: 422
+            setup: [project_existing]
+            media_type: application/vnd.api+json
+            request_media_type: application/json
+            omit_body_field: [project]
+            body:
+              project:
+                repo: test/repository
+                platform_id: {fixture: {resource: platform, identity: contract}}
+          missing_repo:
+            status: 422
+            setup: [project_existing]
+            media_type: application/vnd.api+json
+            request_media_type: application/json
+            omit_body_field: [project, repo]
+            body:
+              project:
+                repo: test/repository
+                platform_id: {fixture: {resource: platform, identity: contract}}
+          missing_platform:
+            status: 422
+            setup: [project_existing]
+            media_type: application/vnd.api+json
+            request_media_type: application/json
+            omit_body_field: [project, platform_id]
+            body:
+              project:
+                repo: test/repository
+                platform_id: {fixture: {resource: platform, identity: contract}}
+          missing_credential:
+            status: 422
+            setup: [without_github]
+            media_type: application/vnd.api+json
+            request_media_type: application/json
+            body:
+              project:
+                repo: test/repository
+                platform_id: {fixture: {resource: platform, identity: contract}}
           unknown_input:
             status: 201
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11174,13 +11187,13 @@ paths:
           authentication_apiKeyAuth:
             status: 201
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11190,13 +11203,13 @@ paths:
           authentication_browserSession:
             status: 201
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11206,13 +11219,13 @@ paths:
           unknown_nested_project:
             status: 201
             setup:
-            - authenticated
+            - project_existing
             media_type: application/vnd.api+json
             body:
               project:
                 display_name: contract-display_name
                 name: contract-name
-                git_repo_url: https://github.com/test/repository
+                repo: test/repository
                 git_branch: main
                 platform_id:
                   fixture:
@@ -11220,15 +11233,7 @@ paths:
                     identity: contract
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: require
-          arguments:
-          - ":custom_profile_fields"
-        - field: ''
-          operation: expect
-          arguments:
-          - 'project: [ :display_name, :name, :git_repo_url, :git_branch, :environment_id, :container_image, :platform_id, :failure_policy, :fallback_agent_id, :default_agent_id, :pipeline_id, mcp_config: {} ]'
+        input_constraints: []
   "/api/projects/{id}":
     get:
       operationId: get-api-project
@@ -11769,11 +11774,7 @@ paths:
                     identity: contract
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'project: [ :webhook_url, :webhook_signing_secret, :disable_webhook, :display_name, :git_branch, :environment_id, :container_image, :platform_id, :failure_policy, :fallback_agent_id, :default_agent_id, :pipeline_id, :agent_size_id, mcp_config: {} ]'
+        input_constraints: []
   "/api/containers/{id}":
     patch:
       operationId: patch-api-container
@@ -12509,6 +12510,7 @@ paths:
                     identity: contract
                 title: contract-title
                 kind: release
+            enforced_by: validation
             omit_body_field:
             - task
             - project_id
@@ -12527,6 +12529,7 @@ paths:
                     identity: contract
                 title: contract-title
                 kind: release
+            enforced_by: validation
             omit_body_field:
             - task
             - title
@@ -12568,11 +12571,7 @@ paths:
                 kind: release
                 contract_unknown_input: discarded
             request_media_type: application/json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'task: [ :project_id, :title, :description, :kind, depends_on: [] ]'
+        input_constraints: []
   "/api/tasks/{id}":
     get:
       operationId: get-api-task
@@ -12931,11 +12930,7 @@ paths:
             body:
               task:
                 depends_on: []
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'task: [ :implementation_criteria, :verification_criteria, :input_tokens, :output_tokens, :title, :description, depends_on: [] ]'
+        input_constraints: []
   "/api/tasks/{id}/logs":
     get:
       operationId: get-api-task-logs
@@ -13733,6 +13728,7 @@ paths:
               filename: task_recording.jsonl
               file:
                 upload: task_recording.jsonl
+            enforced_by: validation
             omit_body_field: recording_type
           missing_filename_form-data:
             status: 422
@@ -13744,6 +13740,7 @@ paths:
               filename: task_recording.jsonl
               file:
                 upload: task_recording.jsonl
+            enforced_by: validation
             omit_body_field: filename
           missing_recording_type_json:
             status: 422
@@ -13760,6 +13757,7 @@ paths:
               recording_type: asciinema
               filename: contract.cast
               path: "/tmp/contract.cast"
+            enforced_by: validation
             omit_body_field: recording_type
           missing_filename_json:
             status: 422
@@ -13776,6 +13774,7 @@ paths:
               recording_type: asciinema
               filename: contract.cast
               path: "/tmp/contract.cast"
+            enforced_by: validation
             omit_body_field: filename
           unknown_input:
             status: 201
@@ -14655,6 +14654,7 @@ paths:
                 fixture:
                   resource: agent_session
                   identity: contract
+            enforced_by: validation
             omit_body_field: agent_session_id
             request_media_type: application/json
           unknown_input:
@@ -16121,6 +16121,7 @@ paths:
             body:
               comment:
                 body: contract-body
+            enforced_by: validation
             omit_body_field:
             - comment
             - body
@@ -16156,11 +16157,7 @@ paths:
                 body: contract-body
               input_tokens: 123
               output_tokens: 45
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'comment: [ :body ]'
+        input_constraints: []
   "/api/tasks/{task_id}/todos":
     get:
       operationId: get-api-task-todos
@@ -19234,6 +19231,7 @@ paths:
             setup:
             - authenticated
             media_type: application/vnd.api+json
+            enforced_by: validation
             omit_body_field: name
             request_media_type: application/json
             body:
@@ -20095,16 +20093,13 @@ paths:
                   fixture:
                     resource: agent
                     identity: default_agent
+            enforced_by: validation
             omit_body_field:
             - default_agent
             - agent_id
             request_media_type: application/json
             response_media_type: application/vnd.api+json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'default_agent: [ :agent_id ]'
+        input_constraints: []
   "/api/stage_agent_assignments":
     get:
       operationId: get-api-stage-agent-assignments
@@ -20297,16 +20292,13 @@ paths:
                   fixture:
                     resource: agent
                     identity: default_agent
+            enforced_by: validation
             omit_body_field:
             - stage_agent_assignment
             - agent_id
             request_media_type: application/json
             response_media_type: application/vnd.api+json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'stage_agent_assignment: [ :agent_id ]'
+        input_constraints: []
     delete:
       operationId: delete-api-stage-agent-assignment
       summary: Clears the agent that runs one stage for the account. Only account owners may do this. Idempotent; a stage without an agent also answers 204.
@@ -20600,16 +20592,13 @@ paths:
                   fixture:
                     resource: agent
                     identity: default_agent
+            enforced_by: validation
             omit_body_field:
             - stage_agent_assignment
             - agent_id
             request_media_type: application/json
             response_media_type: application/vnd.api+json
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'stage_agent_assignment: [ :agent_id ]'
+        input_constraints: []
     delete:
       operationId: delete-api-project-stage-agent-assignment
       summary: Clears the agent that runs one stage for a project. Idempotent; a stage without an agent also answers 204.
@@ -20896,6 +20885,7 @@ paths:
                 fixture:
                   resource: kind
                   identity: contract
+            enforced_by: validation
             omit_body_field: account_pipeline_default
             request_media_type: application/json
             body:
@@ -20971,6 +20961,7 @@ paths:
                   fixture:
                     resource: pipeline
                     identity: contract
+            enforced_by: validation
             omit_body_field:
             - account_pipeline_default
             - pipeline_id
@@ -21194,6 +21185,7 @@ paths:
             setup:
             - authenticated
             media_type: application/vnd.api+json
+            enforced_by: validation
             omit_body_field: package_id
             request_media_type: application/json
             body:
@@ -21539,10 +21531,12 @@ paths:
       operationId: post-api-environments
       summary: Creates an environment.
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [environment]
               properties:
                 environment:
                   type: object
@@ -21641,11 +21635,7 @@ paths:
             body:
               environment:
                 name: Contract Environment
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'environment: [ :name, :description, :shared, :default ]'
+        input_constraints: []
   "/api/environments/{id}":
     get:
       operationId: get-api-environment
@@ -21731,10 +21721,12 @@ paths:
         schema:
           type: integer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [environment]
               properties:
                 environment:
                   type: object
@@ -21860,11 +21852,7 @@ paths:
             body:
               environment:
                 name: Contract Environment Updated
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'environment: [ :name, :description, :shared, :default ]'
+        input_constraints: []
   "/api/environments/{environment_id}/entries":
     get:
       operationId: get-api-environment-entries
@@ -22148,10 +22136,12 @@ paths:
         schema:
           type: integer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [entry]
               properties:
                 entry:
                   type: object
@@ -22308,11 +22298,7 @@ paths:
                 env_var: CONTRACT_CUSTOM_VAR
                 entry_type: custom
                 custom_value: contract-value
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'entry: [ :env_var, :file_path, :encoding, :entry_type, :custom_value, :credential_set_id ]'
+        input_constraints: []
   "/api/environments/{environment_id}/entries/{id}":
     patch:
       operationId: patch-api-environment-entry
@@ -22329,10 +22315,12 @@ paths:
         schema:
           type: integer
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [entry]
               properties:
                 entry:
                   type: object
@@ -22496,11 +22484,7 @@ paths:
             body:
               entry:
                 env_var: UPDATED_VAR
-        input_constraints:
-        - field: ''
-          operation: expect
-          arguments:
-          - 'entry: [ :env_var, :file_path, :encoding, :entry_type, :custom_value, :credential_set_id ]'
+        input_constraints: []
     delete:
       operationId: delete-api-environment-entry
       summary: Removes an entry from an environment.
@@ -22838,6 +22822,7 @@ paths:
                     rules: Updated rules
                   order:
                   - rules
+            enforced_by: validation
             omit_body_field:
             - data
           missing_data_type:
@@ -22855,6 +22840,7 @@ paths:
                     rules: Updated rules
                   order:
                   - rules
+            enforced_by: validation
             omit_body_field:
             - data
             - type
@@ -22873,6 +22859,7 @@ paths:
                     rules: Updated rules
                   order:
                   - rules
+            enforced_by: validation
             omit_body_field:
             - data
             - attributes

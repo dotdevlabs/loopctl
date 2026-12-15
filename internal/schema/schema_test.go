@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+func TestProjectContractVersion(t *testing.T) {
+	if !bytes.Contains(fixtureData, []byte("\n  version: 0.2.25\n")) {
+		t.Fatal("expected API contract 0.2.25")
+	}
+}
+
 func TestLoad(t *testing.T) {
 	endpoints, err := Load()
 	if err != nil {
@@ -63,6 +69,28 @@ func TestMatchPath(t *testing.T) {
 		got := MatchPath(tc.template, tc.actual)
 		if got != tc.want {
 			t.Errorf("MatchPath(%q, %q) = %v; want %v", tc.template, tc.actual, got, tc.want)
+		}
+	}
+}
+
+func TestCheckRequest_ProjectRequiredFields(t *testing.T) {
+	endpoints, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ body, missing string }{
+		{`{}`, "project"},
+		{`{"project":{"platform_id":1}}`, "repo"},
+		{`{"project":{"repo":"acme/daybreak"}}`, "platform_id"},
+		{`{"project":{"repo":"acme/daybreak","platform_id":1},"new_repo_private":false}`, ""},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, "/api/projects", strings.NewReader(tc.body))
+		got := CheckRequest(req, endpoints)
+		if tc.missing == "" && len(got) == 0 {
+			continue
+		}
+		if tc.missing == "" || len(got) != 1 || !strings.Contains(got[0], `required field "`+tc.missing+`" missing`) {
+			t.Errorf("%s: expected missing %q, got %v", tc.body, tc.missing, got)
 		}
 	}
 }
@@ -181,16 +209,13 @@ func TestCheckRequest_UpdateTask_ForbiddenOldFields(t *testing.T) {
 	}
 }
 
-// TestCheckRequest_StageFields verifies that stage items in pipeline create/update
-// are allowed without field-level restrictions (spec defines stages as array of
-// type: object with no properties, so any keys are valid).
 func TestCheckRequest_StageFields_NoViolation(t *testing.T) {
 	endpoints, _ := Load()
-	body := `{"pipeline":{"name":"x","stages":[{"name":"plan","role":"planning","instructions":"i"}]}}`
+	body := `{"pipeline":{"name":"x","kind":"feature","stages":[{"name":"plan","role":"planning","instructions":"i"}]}}`
 	req, _ := http.NewRequest(http.MethodPost, "http://x/api/pipelines", strings.NewReader(body))
 	violations := CheckRequest(req, endpoints)
 	if len(violations) != 0 {
-		t.Errorf("expected no violations for stages with any field names; got: %v", violations)
+		t.Errorf("expected no violations for valid stage fields; got: %v", violations)
 	}
 }
 
@@ -198,7 +223,7 @@ func TestCheckRequest_StageFields_NoViolation(t *testing.T) {
 // produce violations now that the spec defines stage item properties explicitly.
 func TestCheckRequest_StageFields_UnknownKeyViolation(t *testing.T) {
 	endpoints, _ := Load()
-	body := `{"pipeline":{"name":"x","stages":[{"name":"plan","role":"planning","instructions":"i","arbitrary_key":"x"}]}}`
+	body := `{"pipeline":{"name":"x","kind":"feature","stages":[{"name":"plan","role":"planning","instructions":"i","arbitrary_key":"x"}]}}`
 	req, _ := http.NewRequest(http.MethodPost, "http://x/api/pipelines", strings.NewReader(body))
 	violations := CheckRequest(req, endpoints)
 	if len(violations) == 0 {

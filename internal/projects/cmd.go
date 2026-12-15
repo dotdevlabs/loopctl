@@ -2,6 +2,7 @@
 package projects
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/dotdevlabs/ctlkit/pkg/clierror"
 	"github.com/dotdevlabs/ctlkit/pkg/ctxutil"
@@ -194,34 +196,17 @@ func getCmd() *cobra.Command {
 	}
 }
 
-// slugFromName derives a slug from a human display name.
-// Spaces and underscores become hyphens; non-alphanumeric chars are stripped;
-// leading digits/hyphens are removed; consecutive hyphens are collapsed.
-func slugFromName(name string) (string, error) {
-	s := strings.ToLower(name)
-	s = strings.NewReplacer(" ", "-", "_", "-").Replace(s)
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
 
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
-			b.WriteRune(r)
-		}
+func validateRepo(repo string) error {
+	if repo == "" {
+		return clierror.New(clierror.CodeUsage, "--repo is required (org/name)", "")
 	}
-	s = b.String()
-
-	s = strings.TrimLeft(s, "0123456789-")
-	s = strings.TrimRight(s, "-")
-
-	for strings.Contains(s, "--") {
-		s = strings.ReplaceAll(s, "--", "-")
+	_, name, _ := strings.Cut(repo, "/")
+	if !repoPattern.MatchString(repo) || name == "." || name == ".." {
+		return clierror.New(clierror.CodeUsage, "invalid repository", "use --repo org/name, e.g. acme/daybreak")
 	}
-
-	if s == "" {
-		return "", clierror.New(clierror.CodeUsage,
-			"cannot derive a valid slug from the given name",
-			"use --slug to provide one explicitly (lowercase letters/digits/hyphens, must start with a letter)")
-	}
-	return s, nil
+	return nil
 }
 
 // platformLookup is used only for resolving platform names to IDs.
@@ -243,15 +228,29 @@ func createCmd() *cobra.Command {
 		pipeline   string
 		slug       string
 		repo       string
+		public     bool
 
 		defaultAgentID int
 	)
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a new project",
+		Short: "Create a project and link or create its GitHub repository",
+		Long: `Specify --repo org/name. LoopControl links an existing repository or creates
+a missing repository. New repositories are private unless you pass --public.`,
+		Example: `  # Create a new private repository
+  loopctl projects create --name Daybreak --platform rails --repo acme/daybreak
+
+  # Link an existing repository
+  loopctl projects create --name Storefront --platform rails --repo acme/storefront`,
+		// Cobra validates arguments before context resolution and required flags.
+		Args: func(_ *cobra.Command, _ []string) error { return validateRepo(repo) },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+
+			if err := validateRepo(repo); err != nil {
+				return err
+			}
 
 			// Validate platform selector.
 			if platformID == "" && platform == "" {
@@ -313,66 +312,34 @@ func createCmd() *cobra.Command {
 				}
 			}
 
-			// Determine effective slug for new-repo path.
-			effectiveSlug := slug
-			if effectiveSlug == "" && repo == "" {
-				derived, err := slugFromName(name)
+			project := map[string]any{
+				"display_name": name,
+				"repo":         repo,
+				"platform_id":  effectivePlatformID,
+			}
+			if slug != "" {
+				project["name"] = slug
+			}
+			if effectivePipelineID != "" {
+				project["pipeline_id"] = effectivePipelineID
+			}
+			if cmd.Flags().Changed("default-agent-id") {
+				project["default_agent_id"] = defaultAgentID
+			}
+			body := map[string]any{"project": project}
+			if public {
+				body["new_repo_private"] = false
+			}
+			if ctxutil.GlobalFlagsFrom(ctx).DryRun {
+				payload, err := json.Marshal(body)
 				if err != nil {
 					return err
 				}
-				effectiveSlug = derived
-			}
-
-			withDefaultAgent := cmd.Flags().Changed("default-agent-id")
-			if ctxutil.GlobalFlagsFrom(ctx).DryRun {
-				if withDefaultAgent {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "dry-run: default_agent_id=%d\n", defaultAgentID)
-				}
-				if repo != "" {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-						"dry-run: would POST /api/projects {display_name=%q platform_id=%q git_repo_url=%q}\n",
-						name, effectivePlatformID, repo)
-				} else {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-						"dry-run: would POST /api/projects {display_name=%q name=%q platform_id=%q pipeline_id=%q}\n",
-						name, effectiveSlug, effectivePlatformID, effectivePipelineID)
-				}
-				return nil
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would POST /api/projects %s\n", payload)
+				return err
 			}
 
 			r := ctxutil.RendererFrom(ctx)
-
-			var body map[string]any
-			if repo != "" {
-				// Existing-repo path.
-				body = map[string]any{
-					"project": map[string]any{
-						"display_name": name,
-						"platform_id":  effectivePlatformID,
-						"git_repo_url": repo,
-					},
-				}
-			} else {
-				// New-project path: slug goes into project.name.
-				proj := map[string]any{
-					"display_name": name,
-					"name":         effectiveSlug,
-					"platform_id":  effectivePlatformID,
-				}
-				if effectivePipelineID != "" {
-					proj["pipeline_id"] = effectivePipelineID
-				}
-				body = map[string]any{
-					"project": proj,
-				}
-			}
-
-			if withDefaultAgent {
-				if proj, ok := body["project"].(map[string]any); ok {
-					proj["default_agent_id"] = defaultAgentID
-				}
-			}
-
 			res, err := apiclient.WriteJSONAPISingleFull[ProjectAttrs](ctx, activeCtx, http.MethodPost, "/api/projects", body)
 			if err != nil {
 				return err
@@ -396,8 +363,16 @@ func createCmd() *cobra.Command {
 	cmd.Flags().StringVar(&platform, "platform", "", "Platform name or slug (resolved to ID; alternative to --platform-id)")
 	cmd.Flags().StringVar(&pipelineID, "pipeline-id", "", "Pipeline ID (sets the project's default pipeline)")
 	cmd.Flags().StringVar(&pipeline, "pipeline", "", "Pipeline name or slug (resolved to ID; alternative to --pipeline-id)")
-	cmd.Flags().StringVar(&slug, "slug", "", "Override derived slug (lowercase letters/digits/hyphens, must start with a letter)")
-	cmd.Flags().StringVar(&repo, "repo", "", "Existing repository URL; triggers existing-repo path instead of new project")
+	cmd.Flags().StringVar(&slug, "slug", "", "Project slug (the API derives it from --name when omitted)")
+	cmd.Flags().StringVar(&repo, "repo", "", "Required GitHub repository in org/name form")
+	cmd.Flags().BoolVar(&public, "public", false, "Make a new repository public (default private)")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		if missing, ok := err.(*pflag.ValueRequiredError); ok && missing.GetFlag().Name == "repo" {
+			return validateRepo("")
+		}
+		return err
+	})
+	_ = cmd.MarkFlagRequired("repo")
 
 	_ = cmd.MarkFlagRequired("name")
 
